@@ -12,6 +12,13 @@
       <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#18312e" flood-opacity="0.10"/>
     </filter>
   </defs>
+  <style>
+    .flow{stroke:#0e7490;stroke-width:3;stroke-linecap:round;fill:none;stroke-dasharray:10 58;animation:flowdash 1.6s linear infinite;}
+    .failflow{animation:faildash 1.2s linear infinite;}
+    @keyframes flowdash{from{stroke-dashoffset:68}to{stroke-dashoffset:0}}
+    @keyframes faildash{from{stroke-dashoffset:15}to{stroke-dashoffset:0}}
+    @media (prefers-reduced-motion:reduce){.flow{display:none}.failflow{animation:none}}
+  </style>
 
   <rect width="1600" height="720" fill="#f7f8f6"/>
   <rect x="36" y="32" width="1528" height="656" rx="8" fill="#ffffff" stroke="#dce3e0"/>
@@ -31,6 +38,7 @@
   <text x="178" y="430" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="#143b38">Specification</text>
 
   <line x1="270" y1="349" x2="338" y2="349" stroke="#38504d" stroke-width="3" marker-end="url(#arrow)"/>
+  <line class="flow" x1="270" y1="349" x2="330" y2="349"/>
 
   <text x="356" y="224" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#596765">PREFLIGHT</text>
   <g filter="url(#shadow)">
@@ -45,6 +53,7 @@
   <text x="370" y="413" font-family="Arial, sans-serif" font-size="16" fill="#5f513a">Operator authorization</text>
 
   <line x1="578" y1="349" x2="646" y2="349" stroke="#38504d" stroke-width="3" marker-end="url(#arrow)"/>
+  <line class="flow" x1="578" y1="349" x2="638" y2="349"/>
 
   <text x="664" y="224" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#596765">PROBABILISTIC BOUNDARY</text>
   <g filter="url(#shadow)">
@@ -61,6 +70,7 @@
   <text x="844" y="411" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#174c59">Bridge</text>
 
   <line x1="926" y1="349" x2="994" y2="349" stroke="#38504d" stroke-width="3" marker-end="url(#arrow)"/>
+  <line class="flow" x1="926" y1="349" x2="986" y2="349"/>
 
   <text x="1012" y="224" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#596765">DETERMINISTIC BOUNDARY</text>
   <g filter="url(#shadow)">
@@ -79,6 +89,7 @@
   <text x="1144" y="421" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" fill="#d9ebe8">schema + policy + lease + budgets</text>
 
   <line x1="1294" y1="349" x2="1362" y2="349" stroke="#38504d" stroke-width="3" marker-end="url(#arrow)"/>
+  <line class="flow" x1="1294" y1="349" x2="1354" y2="349"/>
 
   <text x="1380" y="224" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#596765">ACCEPTANCE</text>
   <g filter="url(#shadow)">
@@ -100,8 +111,9 @@
   <text x="762" y="584" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#314744">events.jsonl</text>
   <text x="1083" y="584" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#314744">run_config.json + completion report</text>
   <line x1="1144" y1="452" x2="1144" y2="506" stroke="#38504d" stroke-width="3" marker-end="url(#arrow)"/>
+  <line class="flow" x1="1144" y1="452" x2="1144" y2="500"/>
 
-  <path d="M1437 452 C1437 656 946 662 842 624" fill="none" stroke="#c43d31" stroke-width="3" stroke-dasharray="8 7" marker-end="url(#arrow-red)"/>
+  <path class="failflow" d="M1437 452 C1437 656 946 662 842 624" fill="none" stroke="#c43d31" stroke-width="3" stroke-dasharray="8 7" marker-end="url(#arrow-red)"/>
   <text x="1318" y="646" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#a83229">fail: checkpoint, repair, retry, or pause</text>
   <text x="86" y="653" font-family="Arial, sans-serif" font-size="14" fill="#74817f">The model proposes. The harness decides what may execute, what survives, and what counts as done.</text>
 </svg>

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="552" viewBox="0 0 1080 552" role="img" aria-labelledby="lrtitle lrdesc">
+  <title id="lrtitle">One Sudarshan run, animated</title>
+  <desc id="lrdesc">A terminal capture of a single Sudarshan build: explainable estimate, immutable plan, checkpointed actions, a provider 429 and a process kill, resume from durable state in a new process, and verification-gated completion.</desc>
+  <style>
+    .ln{opacity:0;font-family:'Cascadia Code',Consolas,'SF Mono',Menlo,'DejaVu Sans Mono',monospace;font-size:18px;white-space:pre;}
+    .bar{font-family:'Cascadia Code',Consolas,'SF Mono',Menlo,'DejaVu Sans Mono',monospace;font-size:14px;}
+    .screen{animation:screen 18s linear infinite;}
+    .l1{animation:l1 18s linear infinite;}
+    .l2{animation:l2 18s linear infinite;}
+    .l3{animation:l3 18s linear infinite;}
+    .l4{animation:l4 18s linear infinite;}
+    .l5{animation:l5 18s linear infinite;}
+    .l6{animation:l6 18s linear infinite;}
+    .l7{animation:l7 18s linear infinite;}
+    .l8{animation:l8 18s linear infinite;}
+    .l9{animation:l9 18s linear infinite;}
+    .l10{animation:l10 18s linear infinite;}
+    .l11{animation:l11 18s linear infinite;}
+    .l12{animation:l12 18s linear infinite;}
+    .l13{animation:l13 18s linear infinite;}
+    .t1{animation:t1 18s linear infinite;}
+    .t2{animation:t2 18s linear infinite;}
+    .cursor{animation:blink 1.2s steps(1,end) infinite;}
+    @keyframes screen{0%,94%{opacity:1}97.5%,100%{opacity:0}}
+    @keyframes l1{0%,0.9%{opacity:0}1%,100%{opacity:1}}
+    @keyframes l2{0%,14.9%{opacity:0}15%,100%{opacity:1}}
+    @keyframes l3{0%,18.9%{opacity:0}19%,100%{opacity:1}}
+    @keyframes l4{0%,23.9%{opacity:0}24%,100%{opacity:1}}
+    @keyframes l5{0%,28.9%{opacity:0}29%,100%{opacity:1}}
+    @keyframes l6{0%,33.9%{opacity:0}34%,100%{opacity:1}}
+    @keyframes l7{0%,38.9%{opacity:0}39%,100%{opacity:1}}
+    @keyframes l8{0%,42.9%{opacity:0}43%,100%{opacity:1}}
+    @keyframes l9{0%,45.9%{opacity:0}46%,100%{opacity:1}}
+    @keyframes l10{0%,56.9%{opacity:0}57%,100%{opacity:1}}
+    @keyframes l11{0%,62.9%{opacity:0}63%,100%{opacity:1}}
+    @keyframes l12{0%,68.9%{opacity:0}69%,100%{opacity:1}}
+    @keyframes l13{0%,74.9%{opacity:0}75%,100%{opacity:1}}
+    @keyframes t1{0%,2%{width:26px;animation-timing-function:steps(38,end)}12%,100%{width:940px}}
+    @keyframes t2{0%,46.5%{width:26px;animation-timing-function:steps(22,end)}54%,100%{width:520px}}
+    @keyframes blink{0%,49%{opacity:1}50%,100%{opacity:0}}
+    @media (prefers-reduced-motion:reduce){
+      *{animation:none!important}
+      .ln{opacity:1}
+      .screen{opacity:1}
+    }
+  </style>
+  <defs>
+    <clipPath id="type1"><rect class="t1" x="48" y="64" width="940" height="32"/></clipPath>
+    <clipPath id="type2"><rect class="t2" x="48" y="352" width="520" height="32"/></clipPath>
+  </defs>
+
+  <rect x="2" y="2" width="1076" height="548" rx="12" fill="#0f1d1b" stroke="#2c4a45" stroke-width="2"/>
+  <rect x="4" y="26" width="1072" height="20" fill="#132622"/>
+  <path d="M4 26 h1072 v-12 a10 10 0 0 0 -10 -10 h-1052 a10 10 0 0 0 -10 10 z" fill="#132622"/>
+  <line x1="4" y1="46" x2="1076" y2="46" stroke="#223c38" stroke-width="1"/>
+  <circle cx="28" cy="25" r="6.5" fill="#f2555a"/>
+  <circle cx="50" cy="25" r="6.5" fill="#f5b93e"/>
+  <circle cx="72" cy="25" r="6.5" fill="#3ec66d"/>
+  <text class="bar" x="540" y="30" text-anchor="middle" fill="#7fa39d">sudarshan — one verification-gated run</text>
+
+  <g class="screen">
+    <g class="l1" clip-path="url(#type1)">
+      <text class="ln" x="48" y="84" xml:space="preserve" fill="#e8f1ef"><tspan fill="#3ecf8e">$ </tspan>sudarshan build --prd ./PRD.md --provider openai-compatible --max-cost 100</text>
+    </g>
+    <text class="ln l2" x="48" y="120" xml:space="preserve" fill="#cfe3df"><tspan fill="#e6b450">estimate    </tspan>1.2M-2.6M tokens · $18-$44 · authorized under the $100 ceiling</text>
+    <text class="ln l3" x="48" y="156" xml:space="preserve" fill="#cfe3df"><tspan fill="#56b6c2">plan        </tspan>7 tasks committed · plan is now immutable</text>
+    <text class="ln l4" x="48" y="192" xml:space="preserve" fill="#cfe3df"><tspan fill="#8aa6a1">act 001     </tspan>write_file    src/api/server.py                  <tspan fill="#3ecf8e">✓ checkpoint</tspan></text>
+    <text class="ln l5" x="48" y="228" xml:space="preserve" fill="#cfe3df"><tspan fill="#8aa6a1">act 002     </tspan>run_command   ["python","-m","pytest","-q"]      <tspan fill="#ef6b61">✗ 3 failed → observed</tspan></text>
+    <text class="ln l6" x="48" y="264" xml:space="preserve" fill="#cfe3df"><tspan fill="#8aa6a1">act 003     </tspan>edit_file     src/api/server.py · exact match    <tspan fill="#3ecf8e">✓ checkpoint</tspan></text>
+    <text class="ln l7" x="48" y="300" xml:space="preserve" fill="#8aa6a1"><tspan fill="#e6b450">provider    </tspan><tspan fill="#ef6b61">HTTP 429</tspan> · Retry-After honored · backoff state persisted to disk</text>
+    <text class="ln l8" x="48" y="336" xml:space="preserve" fill="#8aa6a1"><tspan fill="#ef6b61">^C          </tspan>process killed mid-build · durable state survives on disk</text>
+    <g class="l9" clip-path="url(#type2)">
+      <text class="ln" x="48" y="372" xml:space="preserve" fill="#e8f1ef"><tspan fill="#3ecf8e">$ </tspan>sudarshan resume --workspace ./builds/app</text>
+    </g>
+    <text class="ln l10" x="48" y="408" xml:space="preserve" fill="#cfe3df"><tspan fill="#56b6c2">restored    </tspan>plan · budgets · retry state · step 121 · no chat transcript needed</text>
+    <text class="ln l11" x="48" y="444" xml:space="preserve" fill="#cfe3df"><tspan fill="#56b6c2">verify      </tspan>python -m pytest <tspan fill="#3ecf8e">✓</tspan> · operator checks <tspan fill="#3ecf8e">✓</tspan> · model may add, never remove</text>
+    <text class="ln l12" x="48" y="480" xml:space="preserve" fill="#43dd8f"><tspan font-weight="700">COMPLETED   </tspan>all plan tasks done · every verification command passed</text>
+    <g class="l13">
+      <text class="ln" x="48" y="516" xml:space="preserve" fill="#e8f1ef"><tspan fill="#3ecf8e">$</tspan></text>
+      <rect class="cursor" x="70" y="500" width="10" height="20" fill="#3ecf8e"/>
+    </g>
+  </g>
+</svg>

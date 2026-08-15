@@ -32,6 +32,15 @@ It runs directly against OpenAI-compatible endpoints, Azure Foundry Model Infere
 Anthropic, Gemini, local models, or any agent framework exposed through a small command
 bridge. **OpenClaw is a compatibility adapter, not a dependency.**
 
+<p align="center">
+  <img src="docs/assets/sudarshan-live-run.svg" width="100%" alt="Animated terminal capture of one Sudarshan run: explainable estimate, immutable plan, checkpointed actions, a provider 429 and a process kill, resume from durable state, and verification-gated completion">
+</p>
+
+<p align="center">
+  <sub>One run, end to end: estimate, immutable plan, checkpointed actions, a provider 429 and a hard process kill,
+  resume from durable state in a fresh process, and completion only after every verification command passes.</sub>
+</p>
+
 > [!IMPORTANT]
 > Sudarshan is alpha software. It makes orchestration state and gates more deterministic;
 > it does not make model reasoning mathematically perfect or guarantee production-quality
@@ -88,9 +97,25 @@ installers, schemas, and a real model-built acceptance artifact.
 The model proposes. Sudarshan decides **what may execute, what survives a restart, what
 must be repaired, and what counts as done**.
 
+### Where Sudarshan Sits
+
+| Tool class | Examples | What Sudarshan does differently |
+|---|---|---|
+| Interactive coding agents | Claude Code, Aider, OpenHands | They live inside one session. Sudarshan holds the plan, budget, evidence, and completion authority **outside** any session — and can drive these same agents through its command bridge. |
+| Agent session managers | Claude Squad, agent-of-empires | They multiplex live terminal panes. Sudarshan runs one durable, resumable build: kill the process, lose nothing, resume from disk. |
+| Multi-agent frameworks | LangGraph, CrewAI, AutoGen | They orchestrate roles inside their own SDK. Sudarshan imports no SDK and is provider-neutral; any framework can sit behind its one-action JSON contract. |
+| Plain API loops | Custom scripts | No estimate, no budget ceiling, no immutable verification, no crash recovery. Sudarshan supplies all four as deterministic engine policy. |
+
 ## Quickstart
 
 ### Install
+
+```bash
+pip install git+https://github.com/Suraj1235/sudarshan-superharness.git
+sudarshan doctor
+```
+
+One command, zero runtime dependencies, Python 3.9+. For a development setup:
 
 ```bash
 git clone https://github.com/Suraj1235/sudarshan-superharness.git
