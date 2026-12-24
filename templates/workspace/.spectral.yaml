@@ -1,0 +1,6 @@
+# Sudarshan Gate 4 ruleset for Spectral 6 (@stoplight/spectral-cli@6).
+# taskmanager.py --check-gate 4 runs, from the workspace root:
+#   spectral lint --ruleset .spectral.yaml openapi.yaml
+# Errors fail the gate. Warnings are reported but do not fail it.
+extends:
+  - spectral:oas

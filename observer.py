@@ -1,307 +1,388 @@
 #!/usr/bin/env python3
 """
-SUDARSHAN V16.9 — Observer Node (L0.5 Daemon)
+SUDARSHAN — Observer Node (L0.5 structural monitor)
 
-The Observer Node runs as a lightweight polling daemon that:
-1. Monitors enterprise_state/ for changes
-2. Maintains ARCHITECTURE_STATE.md (the global semantic memory map)
-3. Intercepts [SYSTEM: HAAS_REQUEST] signals from the Swarm
-4. Attempts to resolve structural/CLI flaws before escalating to L1
+Each observation cycle (``run_once``), while a ``.swarm_lock`` exists:
+
+1. Detects real changes in ``enterprise_state/`` using SHA-256 hashes kept in
+   ``enterprise_state/.observer_state.json`` between runs.
+2. Appends one bullet per cycle to the "Known Issues & Event Log" section of
+   ``ARCHITECTURE_STATE.md`` (under that file's lock, atomically).
+3. Handles ``BLOCKED_AWAITING_HUMAN`` (HaaS) blocks:
+   - ``12_strike`` / ``pm_rejections``: emits ``L1_ESCALATION`` once, never
+     resets anything;
+   - ``cli_failure`` whose description matches a known brittle CLI pattern:
+     resets the consecutive strike counters, sets the baton to
+     ``RELAY_PENDING``, emits ``RELAY_BATON`` and touches ``.swarm_lock``;
+   - anything else: emits ``L1_ESCALATION`` once.
+4. Reports zombie locks; with a host (``HostHooks``) it prunes them the same
+   way the heartbeat does.
 
 Usage:
     python3 observer.py --workspace /path/to/workspace
     python3 observer.py --workspace /path/to/workspace --interval 30
-    python3 observer.py --once   # Single check, then exit (for cron)
+    python3 observer.py --once   # single check, then exit (for cron)
 
-Dependencies: Python 3.8+ stdlib only (zero external packages).
+Dependencies: Python 3.9+ stdlib only (zero external packages).
 """
 
-import os, sys, json, time, argparse, hashlib, tempfile
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import time
 from datetime import datetime, timezone
-from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
 
+from heartbeat_daemon import HeartbeatDaemon, HostHooks
+from protocol_assets import load_template_text
+from taskmanager import StateManager, TaskWorkspace, locked_path
 
-# ═══════════════════════════════════════════════════════════════
-# CONFIGURATION
-# ═══════════════════════════════════════════════════════════════
 DEFAULT_POLL_INTERVAL = 30  # seconds
-OBSERVER_OWNED_FILES = frozenset({"ARCHITECTURE_STATE.md"})
+OBSERVER_OWNED_FILES = frozenset({"ARCHITECTURE_STATE.md", "EVENTS.jsonl"})
 TRANSIENT_SUFFIXES = (".tmp", ".lock")
+STATE_FILENAME = ".observer_state.json"
+EVENT_SECTION = re.compile(r"^##\s+Known Issues", re.IGNORECASE)
+MAX_ENTRY_CHARS = 1200
+
+# Brittle CLI failures the Observer may clear without a human.  Every pattern
+# is word-bounded so "client", "declined" or "incline" never match "cli".
+BRITTLE_CLI_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"\bcommand not found\b",
+    r"\bis not recognized as an internal or external command\b",
+    r"\bENOENT\b",
+    r"\bEACCES\b",
+    r"\bpermission denied\b",
+    r"\bexec format error\b",
+    r"\b(?:unknown|unrecognized|invalid) (?:option|flag|argument|command|subcommand)s?\b",
+    r"\bexit(?:ed)?(?: with)? (?:code|status) 127\b",
+    r"\bcli\b",
+))
+
+
+def matches_brittle_cli(description: object) -> bool:
+    """True when the text matches one of :data:`BRITTLE_CLI_PATTERNS`."""
+    return isinstance(description, str) and any(p.search(description) for p in BRITTLE_CLI_PATTERNS)
+
+
+def insert_event_entry(content: str, entry: str) -> str:
+    """Insert ``entry`` at the end of the "## Known Issues & Event Log" section.
+
+    The section ends at the next ``## `` heading or a ``---`` rule (the footer).
+    Without the section, a new one is added before the footer rule or at the end.
+    """
+    newline = "\r\n" if "\r\n" in content else "\n"
+    lines = content.split(newline)
+    start = next((i for i, line in enumerate(lines) if EVENT_SECTION.match(line.strip())), None)
+    if start is None:
+        section = ["## Known Issues & Event Log", "", entry, ""]
+        footer = None
+        for index in range(len(lines) - 1, -1, -1):
+            if lines[index].strip() == "---":
+                footer = index
+                break
+        if footer is not None:
+            lines[footer:footer] = section
+        else:
+            while lines and not lines[-1].strip():
+                lines.pop()
+            lines += ["", *section]
+        return newline.join(lines)
+
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        stripped = lines[index].strip()
+        if stripped.startswith("## ") or stripped == "---":
+            end = index
+            break
+    insert_at = end
+    while insert_at > start + 1 and not lines[insert_at - 1].strip():
+        insert_at -= 1
+    previous = lines[insert_at - 1].strip()
+    block = [entry] if previous.startswith("- ") else ["", entry]
+    lines[insert_at:insert_at] = block
+    after = insert_at + len(block)
+    if after < len(lines) and lines[after].strip():
+        lines.insert(after, "")
+    return newline.join(lines)
 
 
 class ObserverNode:
-    """
-    The L0.5 escalation tier. Runs parallel to the Orchestrator.
-    Its sole job is to observe execution and maintain the global truth.
-    """
+    """The L0.5 escalation tier: observes state and maintains the global map."""
 
-    def __init__(self, workspace_root, poll_interval=DEFAULT_POLL_INTERVAL):
-        self.workspace = workspace_root
+    def __init__(self, workspace_root: str, host: Optional[HostHooks] = None, *,
+                 poll_interval: int = DEFAULT_POLL_INTERVAL,
+                 echo: Optional[Callable[[str], None]] = print,
+                 clock: Callable[[], float] = time.time) -> None:
+        if isinstance(host, (int, float)) and not isinstance(host, bool):
+            poll_interval, host = int(host), None  # legacy ObserverNode(root, poll_interval)
+        self.workspace = os.path.abspath(workspace_root)
+        self.host = host
         self.poll_interval = poll_interval
-        self.enterprise_state = os.path.join(workspace_root, "enterprise_state")
-        self.isolated_tasks = os.path.join(workspace_root, "isolated_tasks")
-
-        # State file paths
+        self._echo = echo
+        self._clock = clock
+        self.enterprise_state = os.path.join(self.workspace, "enterprise_state")
+        self.isolated_tasks = os.path.join(self.workspace, "isolated_tasks")
         self.architecture_state = os.path.join(self.enterprise_state, "ARCHITECTURE_STATE.md")
         self.strike_ledger = os.path.join(self.enterprise_state, "STRIKE_LEDGER.json")
         self.baton_state = os.path.join(self.enterprise_state, "BATON_STATE.json")
         self.blackboard = os.path.join(self.enterprise_state, "BLACKBOARD_STATUS.json")
         self.jira_dag = os.path.join(self.enterprise_state, "JIRA_DAG.json")
-        self.swarm_lock = os.path.join(workspace_root, ".swarm_lock")
+        self.swarm_lock = os.path.join(self.workspace, ".swarm_lock")
         self.live_status = os.path.join(self.isolated_tasks, "live_status.json")
+        self.state_path = os.path.join(self.enterprise_state, STATE_FILENAME)
+        self._file_hashes: Dict[str, str] = {}
+        self._hashes_loaded = False
+        self._observation_log: List[str] = []
 
-        # Track file hashes for change detection
-        self._file_hashes = {}
-        self._observation_log = []
+    # ── utility ──────────────────────────────────────────────────
+    def _workspace(self) -> TaskWorkspace:
+        return TaskWorkspace(self.workspace, clock=self._clock, echo=None)
 
-    # ── Utility ──
-    def _read_json(self, path):
+    def _iso_now(self) -> str:
+        return datetime.fromtimestamp(self._clock(), timezone.utc).isoformat()
+
+    def _say(self, text: str) -> None:
+        if self._echo is None:
+            return
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
-            return {}
-
-    def _write_json(self, path, data):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp, path)
-
-    def _file_hash(self, path):
-        try:
-            with open(path, "rb") as f:
-                return hashlib.md5(f.read()).hexdigest()
-        except FileNotFoundError:
-            return None
-
-    def _iso_now(self):
-        return datetime.now(timezone.utc).isoformat()
-
-    def _log(self, message):
-        entry = f"[{self._iso_now()}] [OBSERVER] {message}"
-        try:
-            print(entry)
+            self._echo(text)
         except UnicodeEncodeError:
-            print(entry.encode("ascii", errors="replace").decode("ascii"))
+            self._echo(text.encode("ascii", errors="replace").decode("ascii"))
+
+    def _log(self, message: str) -> None:
+        entry = f"[{self._iso_now()}] [OBSERVER] {message}"
+        self._say(entry)
         self._observation_log.append(entry)
 
-    def _strikes_are_consistent_cli_failure(self, strikes):
-        """Return True only when recent strike evidence is consistently CLI-level."""
-        cli_keywords = ("syntax", "cli", "command not found", "permission denied", "enoent")
-        recent = strikes[-3:]
-        if len(recent) < 2:
-            return False
-        return all(
-            any(keyword in strike.get("description", "").lower() for keyword in cli_keywords)
-            for strike in recent
-        )
+    def _signal(self, ws: TaskWorkspace, signal: str, detail: str) -> None:
+        ws.emit(signal, detail, source="observer", quiet=True)
+        self._say(f"[SYSTEM: {signal}] {detail}")
 
-    # ── Change Detection ──
-    def detect_changes(self):
-        """Scan enterprise_state/ for file changes since last poll."""
-        changes = []
+    @staticmethod
+    def _read_json(path: str) -> Dict[str, Any]:
+        data = StateManager.read_json(path, default={})
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _file_hash(path: str) -> Optional[str]:
+        digest = hashlib.sha256()
+        try:
+            with open(path, "rb") as handle:
+                for block in iter(lambda: handle.read(65536), b""):
+                    digest.update(block)
+        except OSError:
+            return None
+        return digest.hexdigest()
+
+    # ── change detection ─────────────────────────────────────────
+    def _load_hashes(self) -> None:
+        if self._hashes_loaded:
+            return
+        self._hashes_loaded = True
+        state = self._read_json(self.state_path)
+        hashes = state.get("hashes")
+        if isinstance(hashes, dict):
+            self._file_hashes = {str(k): str(v) for k, v in hashes.items() if isinstance(v, str)}
+
+    def save_hashes(self) -> None:
+        """Persist the current file hashes so the next run reports only real changes."""
+        StateManager.write_json(self.state_path, {
+            "version": 1,
+            "updated_at": self._iso_now(),
+            "hashes": dict(sorted(self._file_hashes.items())),
+        })
+
+    def detect_changes(self) -> List[Dict[str, Optional[str]]]:
+        """Compare enterprise_state/ with the remembered hashes (created, modified, deleted)."""
+        self._load_hashes()
+        changes: List[Dict[str, Optional[str]]] = []
         if not os.path.isdir(self.enterprise_state):
             return changes
-
+        seen = set()
         for root, dirs, files in os.walk(self.enterprise_state):
-            for fname in files:
-                if fname in OBSERVER_OWNED_FILES or fname.endswith(TRANSIENT_SUFFIXES):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not d.endswith(".guard"))
+            for fname in sorted(files):
+                if (fname in OBSERVER_OWNED_FILES or fname.startswith(".")
+                        or fname.endswith(TRANSIENT_SUFFIXES)):
                     continue
                 fpath = os.path.join(root, fname)
+                relative = os.path.relpath(fpath, self.enterprise_state).replace(os.sep, "/")
                 new_hash = self._file_hash(fpath)
-                old_hash = self._file_hashes.get(fpath)
+                if new_hash is None:
+                    continue
+                seen.add(relative)
+                old_hash = self._file_hashes.get(relative)
                 if new_hash != old_hash:
-                    changes.append({
-                        "file": fpath,
-                        "basename": fname,
-                        "type": "modified" if old_hash else "created",
-                        "hash": new_hash
-                    })
-                    self._file_hashes[fpath] = new_hash
+                    changes.append({"file": fpath, "basename": fname,
+                                    "type": "modified" if old_hash else "created", "hash": new_hash})
+                    self._file_hashes[relative] = new_hash
+        for relative in sorted(set(self._file_hashes) - seen):
+            changes.append({"file": os.path.join(self.enterprise_state, *relative.split("/")),
+                            "basename": os.path.basename(relative), "type": "deleted", "hash": None})
+            del self._file_hashes[relative]
         return changes
 
-    # ── Architecture State Maintenance ──
-    def update_architecture_state(self, changes):
-        """
-        Update ARCHITECTURE_STATE.md based on observed changes.
-        This is the global semantic memory map that prevents the
-        "1-Degree Subgraph Trap" — where Grunts write disjointed code
-        because they can't see the full system.
-        """
-        if not changes:
-            return
-
-        # Read current state
-        try:
-            with open(self.architecture_state, "r", encoding="utf-8") as f:
-                content = f.read()
-        except (FileNotFoundError, UnicodeDecodeError):
-            self._log("ARCHITECTURE_STATE.md corrupted or non-UTF-8 — resetting")
-            content = "# ARCHITECTURE STATE\n"
-
-        # Build observation summary
-        timestamp = self._iso_now()
-        observation = f"\n## Observer Update ({timestamp})\n"
-
-        # Track DAG changes
-        dag_changes = [c for c in changes if c["basename"] == "JIRA_DAG.json"]
-        if dag_changes:
+    # ── architecture state ───────────────────────────────────────
+    def _describe(self, change: Dict[str, Optional[str]]) -> str:
+        name = change["basename"]
+        kind = change["type"]
+        if kind == "deleted":
+            return f"{name} deleted"
+        if name == "JIRA_DAG.json":
             dag = self._read_json(self.jira_dag)
             nodes = dag.get("nodes", dag.get("tasks", []))
             if isinstance(nodes, list):
-                node_ids = [n.get("id", n.get("task_id", "?")) for n in nodes]
-                statuses = {}
-                for n in nodes:
-                    s = n.get("status", "UNKNOWN")
-                    statuses[s] = statuses.get(s, 0) + 1
-                observation += f"- **DAG Updated**: {len(nodes)} nodes\n"
-                observation += f"  - Status breakdown: {statuses}\n"
-                observation += f"  - Node IDs: {', '.join(node_ids[:20])}\n"
-            elif isinstance(nodes, dict):
-                observation += f"- **DAG Updated**: {len(nodes)} nodes\n"
-
-        # Track strike changes
-        strike_changes = [c for c in changes if c["basename"] == "STRIKE_LEDGER.json"]
-        if strike_changes:
+                statuses: Dict[str, int] = {}
+                for node in nodes:
+                    status = str(node.get("status", "UNKNOWN")) if isinstance(node, dict) else "INVALID"
+                    statuses[status] = statuses.get(status, 0) + 1
+                breakdown = ", ".join(f"{key} {value}" for key, value in sorted(statuses.items()))
+                return f"{name} {kind} ({len(nodes)} nodes; {breakdown or 'no statuses'})"
+            if isinstance(nodes, dict):
+                return f"{name} {kind} ({len(nodes)} nodes)"
+        if name == "STRIKE_LEDGER.json":
             ledger = self._read_json(self.strike_ledger)
-            observation += (
-                f"- **Strike Ledger Updated**: "
-                f"{ledger.get('total_strikes', 0)} strikes, "
-                f"{ledger.get('total_staff_engineer_interventions', 0)} staff interventions\n"
-            )
-
-        # Track baton changes
-        baton_changes = [c for c in changes if c["basename"] == "BATON_STATE.json"]
-        if baton_changes:
+            return (f"{name} {kind} ({ledger.get('total_strikes', 0)} strikes, "
+                    f"{ledger.get('total_staff_engineer_interventions', 0)} staff interventions)")
+        if name == "BATON_STATE.json":
             baton = self._read_json(self.baton_state)
-            observation += (
-                f"- **Baton State**: {baton.get('status', 'UNKNOWN')} "
-                f"(relay #{baton.get('relay_count', 0)})\n"
-            )
+            return f"{name} {kind} ({baton.get('status', 'UNKNOWN')}, relay #{baton.get('relay_count', 0)})"
+        if name == "BLACKBOARD_STATUS.json":
+            board = self._read_json(self.blackboard)
+            return f"{name} {kind} (status {board.get('status', 'UNKNOWN')})"
+        return f"{name} {kind}"
 
-        # Track generic file changes
-        other_changes = [c for c in changes
-                        if c["basename"] not in ("JIRA_DAG.json", "STRIKE_LEDGER.json",
-                                                  "BATON_STATE.json")]
-        for c in other_changes:
-            observation += f"- **{c['type'].title()}**: {c['basename']}\n"
-
-        # Append to architecture state
-        content += observation
-
-        # [C1 FIX] Atomic write to prevent corruption mid-crash
-        tmp_fd, tmp_path = tempfile.mkstemp(
-            dir=os.path.dirname(self.architecture_state) or ".",
-            suffix=".md.tmp"
-        )
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
-            f.write(content)
-        os.replace(tmp_path, self.architecture_state)
-
+    def update_architecture_state(self, changes: List[Dict[str, Optional[str]]]) -> bool:
+        """Add one Event Log bullet for ``changes``; returns True when the file was written."""
+        if not changes:
+            return False
+        summary = "; ".join(self._describe(change) for change in changes)
+        entry = f"- [{self._iso_now()}] Observer: {summary}"
+        if len(entry) > MAX_ENTRY_CHARS:
+            entry = entry[: MAX_ENTRY_CHARS - 3] + "..."
+        os.makedirs(self.enterprise_state, exist_ok=True)
+        with locked_path(self.architecture_state):
+            try:
+                with open(self.architecture_state, "rb") as handle:
+                    raw = handle.read()
+            except FileNotFoundError:
+                raw = load_template_text("enterprise_state/ARCHITECTURE_STATE.md").encode("utf-8")
+            try:
+                content = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                self._log("ARCHITECTURE_STATE.md is not valid UTF-8; left untouched (fix it by hand)")
+                return False
+            updated = insert_event_entry(content, entry)
+            fd, temp_path = tempfile.mkstemp(dir=self.enterprise_state, prefix=".ARCHITECTURE_STATE.", suffix=".md.tmp")
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(updated.encode("utf-8"))
+                os.replace(temp_path, self.architecture_state)
+            finally:
+                try:
+                    os.remove(temp_path)
+                except FileNotFoundError:
+                    pass
         self._log(f"Architecture state updated with {len(changes)} change(s)")
+        return True
 
-    # ── Signal Interception ──
-    def check_haas_request(self):
-        """
-        Check if the Swarm has emitted a [SYSTEM: HAAS_REQUEST].
-        If so, the Observer attempts to resolve it before escalating to L1.
-        """
-        blackboard = self._read_json(self.blackboard)
-        if blackboard.get("status") != "BLOCKED_AWAITING_HUMAN":
-            return False
+    # ── HaaS interception ────────────────────────────────────────
+    def check_haas_request(self) -> Dict[str, object]:
+        """React to BLOCKED_AWAITING_HUMAN; see the module docstring for the branches."""
+        board = self._read_json(self.blackboard)
+        if board.get("status") != "BLOCKED_AWAITING_HUMAN":
+            return {"triggered": False, "action": "none"}
+        blocker = board.get("blocker_type")
+        description = board.get("blocker_description") or ""
+        attempts = board.get("observer_attempts")
+        attempts = attempts if isinstance(attempts, int) and not isinstance(attempts, bool) and attempts >= 0 else 0
+        ws = self._workspace()
+        self._log(f"HaaS block intercepted ({blocker}): {str(description)[:200]}")
 
-        self._log(f"⚠️  HaaS Request intercepted: {blackboard.get('blocker_description', 'unknown')}")
+        if blocker == "cli_failure" and matches_brittle_cli(description):
+            reset = ws.reset_consecutive_strikes(f"brittle CLI failure: {str(description)[:200]}", source="observer")
+            now = int(self._clock())
 
-        # Attempt resolution based on blocker type
-        blocker = blackboard.get("blocker_type", "unknown")
-        attempts = blackboard.get("observer_attempts", 0)
+            def relay(baton: Dict[str, Any]) -> None:
+                baton["status"] = "RELAY_PENDING"
+                baton["metadata"]["relay_pending_since"] = now
+                baton["metadata"]["relay_requested_by"] = "observer"
+                baton["metadata"].pop("relay_watchdog_at", None)
+                baton["metadata"].pop("relay_watchdog_attempts", None)
+            ws._update_baton(relay)
+            ws.merge_blackboard({
+                "resolution": f"Observer cleared a brittle CLI failure after {attempts + 1} attempt(s)",
+                "observer_attempts": attempts + 1,
+                "escalated_to_l1": False,
+                "last_blocker": {"type": blocker, "description": description,
+                                 "blocked_since": board.get("blocked_since"), "resolved_at": self._iso_now()},
+                "blocker_type": None,
+                "blocker_description": None,
+                "blocked_since": None,
+                "awaiting": None,
+            }, status="RESOLVED_BY_OBSERVER", event="[SYSTEM: RELAY_BATON]", force=True)
+            ws.touch()
+            detail = ("Observer cleared a brittle CLI failure; consecutive strikes reset for "
+                      + (", ".join(reset) if reset else "no workers"))
+            self._signal(ws, "RELAY_BATON", detail)
+            return {"triggered": True, "action": "relay_baton", "blocker_type": blocker, "workers_reset": reset}
 
-        resolved = False
-
-        if blocker == "12_strike":
-            # Check if the strike ledger shows a pattern we can fix
-            ledger = self._read_json(self.strike_ledger)
-            strikes = ledger.get("strikes", [])
-            if strikes:
-                last_strike = strikes[-1]
-                self._log(f"  Analyzing last strike: {last_strike.get('description', 'N/A')}")
-                if self._strikes_are_consistent_cli_failure(strikes):
-                    self._log("  Identified consistent CLI/bootstrap failure. Resetting strike ledger.")
-                    ledger["total_strikes"] = 0
-                    ledger["strikes"] = []
-                    ledger["total_staff_engineer_interventions"] = 0
-                    ledger["staff_interventions"] = []
-                    self._write_json(self.strike_ledger, ledger)
-                    resolved = True
-
-        if resolved:
-            # Touch .swarm_lock to prevent zombie prune from killing the resumed swarm
-            lock = self._read_json(self.swarm_lock)
-            lock["last_active_timestamp"] = int(time.time())
-            self._write_json(self.swarm_lock, lock)
-            # Clear the blackboard and signal continuation
-            blackboard["status"] = "RESOLVED_BY_OBSERVER"
-            blackboard["resolution"] = f"Observer resolved after {attempts + 1} attempt(s)"
-            blackboard["observer_attempts"] = attempts + 1
-            blackboard["metadata"]["last_updated_at"] = self._iso_now()
-            self._write_json(self.blackboard, blackboard)
-            self._log("✅ Blocker resolved by Observer. Emitting [SYSTEM: RELAY_BATON]")
-            # Write relay signal
-            baton = self._read_json(self.baton_state)
-            baton["status"] = "RELAY_PENDING"
-            self._write_json(self.baton_state, baton)
-            return True
+        if board.get("escalated_to_l1"):
+            return {"triggered": True, "action": "awaiting_human", "blocker_type": blocker}
+        if blocker in ("12_strike", "pm_rejections"):
+            reason = "macro-breaker blocks are never auto-reset"
+        elif blocker == "cli_failure":
+            reason = "description matches no known brittle CLI pattern"
         else:
-            # Cannot resolve — escalate to L1
-            blackboard["observer_attempts"] = attempts + 1
-            if attempts >= 2:
-                blackboard["escalated_to_l1"] = True
-                self._write_json(self.blackboard, blackboard)
-                self._log("❌ Observer cannot resolve. Emitting [SYSTEM: L1_ESCALATION]")
-            else:
-                self._write_json(self.blackboard, blackboard)
-                self._log(f"  Observer attempt {attempts + 1} — will retry on next poll")
-            return False
+            reason = "this blocker needs a human"
+        ws.merge_blackboard({"observer_attempts": attempts + 1, "escalated_to_l1": True,
+                             "escalated_at": self._iso_now()},
+                            status="BLOCKED_AWAITING_HUMAN", event="[SYSTEM: L1_ESCALATION]", force=True)
+        self._signal(ws, "L1_ESCALATION", f"{blocker}: {str(description)[:300]} ({reason})")
+        return {"triggered": True, "action": "l1_escalation", "blocker_type": blocker, "reason": reason}
 
-    # ── Zombie Detection ──
-    def check_zombie_lock(self):
-        """Check for stale .swarm_lock files."""
-        if not os.path.exists(self.swarm_lock):
-            return
-        lock = self._read_json(self.swarm_lock)
-        age = int(time.time()) - lock.get("last_active_timestamp", 0)
+    # ── zombie detection ─────────────────────────────────────────
+    def check_zombie_lock(self) -> Dict[str, object]:
+        ws = self._workspace()
+        lock = ws._read_lock()
+        if lock is None:
+            return {"zombie": False, "action": "none", "detail": "no .swarm_lock"}
+        now = int(self._clock())
+        age = ws.lock_age(lock, now)
         phase = lock.get("phase", "phase_0_research")
-        # Phase-aware grace periods (must match HEARTBEAT.md PHASE_GRACE)
-        grace = {"phase_0_research": 900, "phase_1_contract": 900,
-                 "phase_2_execution": 900, "phase_3_cicd": 900,
-                 "phase_4_integration": 900, "phase_5_delivery": 5400,
-                 "completed": 60, "halted": 60}.get(phase, 900)
-        if age > grace:
-            self._log(f"🧟 Zombie lock detected (age: {age}s, phase: {phase}). Flagging for cleanup.")
+        grace = ws.phase_grace(phase)
+        if age <= grace:
+            return {"zombie": False, "action": "none", "detail": f"lock age {int(age)}s"}
+        if self.host is None:
+            self._log(f"🧟 Zombie lock detected (age: {int(age) if age != float('inf') else '?'}s, "
+                      f"phase: {phase}). Flagging for cleanup.")
+            return {"zombie": True, "action": "reported", "detail": f"no host; lock older than {grace}s"}
+        result = HeartbeatDaemon(self.workspace, self.host, echo=self._echo).check_zombie_prune(now)
+        return {"zombie": True, "action": result["action"], "detail": result["detail"]}
 
-    # ── Main Loop ──
-    def run_once(self):
+    # ── main loop ────────────────────────────────────────────────
+    def run_once(self) -> Dict[str, object]:
         """Execute a single observation cycle."""
         if not os.path.exists(self.swarm_lock):
-            return  # No active swarm — nothing to observe
-
+            return {"active": False, "changes": [], "architecture_updated": False, "haas": None, "zombie": None}
         changes = self.detect_changes()
-        if changes:
-            self.update_architecture_state(changes)
+        updated = self.update_architecture_state(changes) if changes else False
+        self.save_hashes()
+        haas = self.check_haas_request()
+        zombie = self.check_zombie_lock()
+        return {"active": True, "changes": changes, "architecture_updated": updated, "haas": haas,
+                "zombie": zombie}
 
-        self.check_haas_request()
-        self.check_zombie_lock()
-
-    def run(self):
+    def run(self) -> None:
         """Run the observer daemon continuously."""
         self._log(f"Observer Node (L0.5) starting. Polling every {self.poll_interval}s")
         self._log(f"Workspace: {self.workspace}")
-
-        # Initialize file hashes
-        self.detect_changes()
-
         try:
             while True:
                 self.run_once()
@@ -310,28 +391,23 @@ class ObserverNode:
             self._log("Observer Node stopped by user.")
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="SUDARSHAN V16.9 — Observer Node (L0.5 Daemon)"
-    )
-    parser.add_argument("--workspace", default=os.getcwd(),
-                        help="Workspace root directory")
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="SUDARSHAN — Observer Node (L0.5 Daemon)")
+    parser.add_argument("--workspace", default=os.getcwd(), help="Workspace root directory")
     parser.add_argument("--interval", type=int, default=DEFAULT_POLL_INTERVAL,
                         help=f"Poll interval in seconds (default: {DEFAULT_POLL_INTERVAL})")
-    parser.add_argument("--once", action="store_true",
-                        help="Run a single observation cycle and exit")
-
-    args = parser.parse_args()
-    observer = ObserverNode(
-        workspace_root=os.path.abspath(args.workspace),
-        poll_interval=args.interval
-    )
-
+    parser.add_argument("--once", action="store_true", help="Run a single observation cycle and exit")
+    parser.add_argument("--json", action="store_true", help="With --once, print the cycle result as JSON")
+    args = parser.parse_args(argv)
+    observer = ObserverNode(os.path.abspath(args.workspace), poll_interval=args.interval)
     if args.once:
-        observer.run_once()
-    else:
-        observer.run()
+        result = observer.run_once()
+        if args.json:
+            print(json.dumps(result, indent=2, default=str))
+        return 0
+    observer.run()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

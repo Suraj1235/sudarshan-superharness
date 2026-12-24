@@ -4,7 +4,8 @@ import json, os, sys, unittest, tempfile, time, shutil, threading
 
 # Add parent directory to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from safe_edit import acquire_lock, release_lock, LockRefresher
+from safe_edit import acquire_lock, release_lock, LockRefresher, file_lease, greenlight, GreenlightError
+from legacy_fixtures import GIT, git, init_git_repo, run_cli
 
 
 class TestSafeEditLocking(unittest.TestCase):
@@ -285,6 +286,151 @@ class TestSafeEditFileOps(unittest.TestCase):
         with open(self.test_file, "r", encoding="utf-8") as f:
             content = f.read()
         self.assertEqual(content, "line1\nline2\nline3\nline4\nline5\n")
+
+
+
+SAFE_EDIT = os.path.join(os.path.dirname(__file__), "..", "safe_edit.py")
+
+
+def run_edit(*args):
+    return run_cli(SAFE_EDIT, *args)
+
+
+class TestFileLease(unittest.TestCase):
+    def setUp(self):
+        self.test_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.test_dir, True)
+        self.path = os.path.join(self.test_dir, "shared.json")
+
+    def test_lease_excludes_other_workers_and_releases_on_error(self):
+        with self.assertRaises(RuntimeError):
+            with file_lease(self.path, "worker_a", ttl_seconds=30) as token:
+                self.assertTrue(token)
+                with self.assertRaises(TimeoutError):
+                    with file_lease(self.path, "worker_b", acquire_timeout_seconds=0.1):
+                        pass
+                raise RuntimeError("boom")
+        self.assertFalse(os.path.exists(self.path + ".lock"))
+        with file_lease(self.path, "worker_b", acquire_timeout_seconds=0.5):
+            self.assertTrue(os.path.exists(self.path + ".lock"))
+
+    def test_lease_validates_arguments(self):
+        with self.assertRaises(ValueError):
+            with file_lease(self.path, ""):
+                pass
+
+
+class TestSafeEditOperations(unittest.TestCase):
+    def setUp(self):
+        self.test_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.test_dir, True)
+        self.path = os.path.join(self.test_dir, "notes.txt")
+
+    def read_bytes(self):
+        with open(self.path, "rb") as handle:
+            return handle.read()
+
+    def test_create_append_insert(self):
+        result = run_edit("--file", self.path, "--worker_id", "w1", "--create", "--text", "alpha\nbeta")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.read_bytes(), b"alpha\nbeta\n")
+        again = run_edit("--file", self.path, "--worker_id", "w1", "--create", "--text", "x")
+        self.assertEqual(again.returncode, 1)
+        self.assertEqual(self.read_bytes(), b"alpha\nbeta\n")
+        self.assertEqual(run_edit("--file", self.path, "--worker_id", "w1", "--append", "--text", "gamma").returncode, 0)
+        self.assertEqual(run_edit("--file", self.path, "--worker_id", "w1", "--insert", "--at", "1",
+                                  "--text", "zero").returncode, 0)
+        self.assertEqual(self.read_bytes(), b"zero\nalpha\nbeta\ngamma\n")
+        self.assertEqual(run_edit("--file", self.path, "--worker_id", "w1", "--insert", "--at", "9",
+                                  "--text", "late").returncode, 1)
+        self.assertTrue(os.path.exists(self.path + ".w1.bak"))
+
+    def test_edit_missing_file_does_not_create_it(self):
+        result = run_edit("--file", self.path, "--worker_id", "w1", "--start", "1", "--end", "1", "--text", "x")
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(run_edit("--file", self.path, "--worker_id", "w1", "--append", "--text", "x").returncode, 1)
+
+    def test_crlf_and_missing_final_newline_are_preserved(self):
+        with open(self.path, "wb") as handle:
+            handle.write(b"one\r\ntwo\r\nthree")
+        self.assertEqual(run_edit("--file", self.path, "--worker_id", "w1", "--start", "2", "--end", "2",
+                                  "--text", "TWO").returncode, 0)
+        self.assertEqual(self.read_bytes(), b"one\r\nTWO\r\nthree")
+        self.assertEqual(run_edit("--file", self.path, "--worker_id", "w1", "--append", "--text", "four").returncode, 0)
+        self.assertEqual(self.read_bytes(), b"one\r\nTWO\r\nthree\r\nfour")
+
+    def test_empty_text_deletes_lines_and_bom_survives(self):
+        with open(self.path, "wb") as handle:
+            handle.write(b"\xef\xbb\xbfkeep\ndrop\nkeep too\n")
+        self.assertEqual(run_edit("--file", self.path, "--worker_id", "w1", "--start", "2", "--end", "2",
+                                  "--text", "").returncode, 0)
+        self.assertEqual(self.read_bytes(), b"\xef\xbb\xbfkeep\nkeep too\n")
+
+    def test_non_utf8_file_is_refused_unchanged(self):
+        original = b"ok\n\xff\xfe legacy bytes\n"
+        with open(self.path, "wb") as handle:
+            handle.write(original)
+        result = run_edit("--file", self.path, "--worker_id", "w1", "--start", "1", "--end", "1", "--text", "X")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not valid UTF-8", result.stdout)
+        self.assertEqual(self.read_bytes(), original)
+        self.assertFalse(os.path.exists(self.path + ".w1.bak"))
+
+    def test_worker_id_with_path_syntax_is_rejected(self):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("a\n")
+        result = run_edit("--file", self.path, "--worker_id", "../../evil", "--append", "--text", "b")
+        self.assertEqual(result.returncode, 1)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_file_mode_is_preserved(self):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\necho hi\n")
+        os.chmod(self.path, 0o755)
+        self.assertEqual(run_edit("--file", self.path, "--worker_id", "w1", "--append", "--text", "exit 0").returncode, 0)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o755)
+
+
+@unittest.skipIf(GIT is None, "git is not installed")
+class TestGreenlight(unittest.TestCase):
+    def setUp(self):
+        self.repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        init_git_repo(self.repo)
+        for name in ("a.txt", "b.txt"):
+            with open(os.path.join(self.repo, name), "w", encoding="utf-8") as handle:
+                handle.write(name + "\n")
+
+    def test_greenlight_commits_only_the_given_paths(self):
+        git(self.repo, "add", "b.txt")
+        result = greenlight(["a.txt"], message="Red Team green light: a", cwd=self.repo)
+        self.assertTrue(result["committed"])
+        self.assertEqual(result["paths"], ["a.txt"])
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").stdout.strip(), result["commit"])
+        self.assertEqual(git(self.repo, "show", "--name-only", "--format=", "HEAD").stdout.split(), ["a.txt"])
+        self.assertIn("A  b.txt", git(self.repo, "status", "--short").stdout)
+        again = greenlight(["a.txt"], message="nothing new", cwd=self.repo)
+        self.assertFalse(again["committed"])
+        self.assertEqual(again["commit"], result["commit"])
+
+    def test_cli_greenlight_needs_no_worker_and_commits_one_file(self):
+        git(self.repo, "add", "b.txt")
+        result = run_edit("--file", os.path.join(self.repo, "a.txt"), "--greenlight")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(git(self.repo, "show", "--name-only", "--format=", "HEAD").stdout.split(), ["a.txt"])
+
+    def test_git_failures_raise_and_exit_nonzero(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        target = os.path.join(outside, "c.txt")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("c\n")
+        with self.assertRaises(GreenlightError):
+            greenlight([target], message="m", cwd=self.repo)
+        self.assertNotEqual(run_edit("--file", target, "--greenlight").returncode, 0)
+        with self.assertRaises(ValueError):
+            greenlight([], message="m", cwd=self.repo)
 
 
 if __name__ == "__main__":
