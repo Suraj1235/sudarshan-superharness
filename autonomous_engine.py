@@ -228,10 +228,18 @@ class EngineConfig:
     notes_limit: int = 40
     fail_on_zero_tests: bool = True
     verification_timeout_seconds: Optional[float] = None
+    # Workspace-relative path of the report written on finish; None writes no
+    # file (the summary stays in engine state). Factory workers share one
+    # workspace whose COMPLETION_REPORT.md belongs to the controller.
+    completion_report: Optional[str] = "COMPLETION_REPORT.md"
 
     def __post_init__(self) -> None:
         if not isinstance(self.directive, str) or not self.directive.strip():
             raise ValueError("directive is required")
+        if self.completion_report is not None and (
+            not isinstance(self.completion_report, str) or not self.completion_report.strip()
+        ):
+            raise ValueError("completion_report must be a non-empty relative path or None")
         if not isinstance(self.model, str) or not self.model.strip():
             raise ValueError("model is required")
         if not _positive_int(self.max_steps):
@@ -2008,14 +2016,16 @@ class AutonomousEngine:
                 f"({result['duration_seconds']}s)"
             )
         report_lines.append("")
-        self.tools.write_file("COMPLETION_REPORT.md", "\n".join(report_lines), enforce_policy=False)
+        report = self.config.completion_report
+        if report is not None:
+            self.tools.write_file(report, "\n".join(report_lines), enforce_policy=False)
         self.state["completion"] = {
             "completed_at": self._timestamp(),
             "summary": summary[:20_000],
             "verification": verification_results,
         }
         self._set_status("COMPLETED")
-        return {"ok": True, "result": {"completed": True, "report": "COMPLETION_REPORT.md"}}
+        return {"ok": True, "result": {"completed": True, "report": report}}
 
     # -- step ------------------------------------------------------------------------------
     def _execute_step(self) -> None:
