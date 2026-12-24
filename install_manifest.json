@@ -40,7 +40,16 @@
     "SUDARSHAN_HOST_CONTRACT.json",
     "safe_edit.py",
     "dag_validator.py",
-    "dag_subgraph.py"
+    "dag_subgraph.py",
+    "pricing.py",
+    "spend_ledger.py",
+    "run_lease.py",
+    "web_tools.py",
+    "evidence_check.py",
+    "notifier.py",
+    "mcp_server.py",
+    "console_ui.py",
+    "dashboard.py"
   ],
   "required_template_files": [
     "templates/enterprise_state/ARCHITECTURE_STATE.md",
@@ -61,7 +70,8 @@
     "templates/workspace/EXECUTION_PLAN_V2.md",
     "templates/workspace/PRE_MORTEM.md",
     "templates/workspace/STRICT_CONSTRAINTS.json",
-    "templates/workspace/openapi.yaml"
+    "templates/workspace/openapi.yaml",
+    "templates/workspace/.spectral.yaml"
   ],
   "required_openclaw_plugin_files": [
     "openclaw_plugins/spawn_subagent.json",
@@ -75,7 +85,8 @@
     "skills",
     "infrastructure",
     "templates",
-    "examples"
+    "examples",
+    "web"
   ],
   "required_directories": [
     "enterprise_state",

@@ -17,7 +17,7 @@ Usage:
     python3 taskmanager.py --cleanup-ports
 
 Every command runs once and exits.  Structured events for every
-``[SYSTEM: X]`` signal are appended to ``enterprise_state/EVENTS.jsonl``.
+``[SYSTEM: <NAME>]`` signal are appended to ``enterprise_state/EVENTS.jsonl``.
 
 Dependencies: Python 3.9+ stdlib only (zero external packages).
 """
@@ -393,6 +393,27 @@ def _clean_text(value: object, limit: int = 2000) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+def _human_input_text(raw: str) -> str:
+    """Return the operator's answer from ``HUMAN_INPUT.txt``.
+
+    The router bridges append one JSON object per answer
+    (``{"timestamp": ..., "text": ...}``); older hosts write plain text.  When
+    every non-empty line is such an object the answers are joined in order,
+    otherwise the file is treated as plain text.
+    """
+    lines = [line for line in raw.splitlines() if line.strip()]
+    texts = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            return raw.strip()
+        if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+            return raw.strip()
+        texts.append(entry["text"].strip())
+    return "\n".join(text for text in texts if text)
+
+
 def _require_text(value: object, name: str, limit: int) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a non-empty string")
@@ -658,7 +679,7 @@ class TaskWorkspace:
     """Deterministic state, gates and escalation for one Sudarshan workspace.
 
     All paths are computed per instance from ``root``.  Human-readable output
-    and ``[SYSTEM: X]`` signal lines go through ``echo`` (``print`` by
+    and ``[SYSTEM: <NAME>]`` signal lines go through ``echo`` (``print`` by
     default; pass ``echo=None`` for silent library use).  Every signal is also
     appended to ``enterprise_state/EVENTS.jsonl`` as
     ``{timestamp, signal, source, detail}``.
@@ -2275,7 +2296,8 @@ class TaskWorkspace:
         if consume_human_input and os.path.exists(self.human_input):
             try:
                 with open(self.human_input, "rb") as handle:
-                    human_text = handle.read(1_000_000).decode("utf-8", errors="replace").strip()
+                    raw_text = handle.read(1_000_000).decode("utf-8", errors="replace")
+                human_text = _human_input_text(raw_text)
             except OSError:
                 human_text = ""
         blocked = board.get("status") == "BLOCKED_AWAITING_HUMAN"

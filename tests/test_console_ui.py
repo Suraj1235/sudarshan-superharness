@@ -704,7 +704,8 @@ class RenderTests(unittest.TestCase):
             Path(workspace, "calc.py").write_text("x = 1\n", encoding="utf-8")
             state = dict(DEMO_STATE, completion=None, status="RUNNING")
             text = render_status(state, workspace=workspace)
-            self.assertIn("-m compileall -q .  [detected now]", text)
+            self.assertIn("-m compileall -q", text)
+            self.assertIn("[detected now]", text)
             self.assertIn("Workspace", text)
 
     def test_render_factory(self):

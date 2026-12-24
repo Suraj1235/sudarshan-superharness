@@ -11,7 +11,7 @@ Checks, in order: ``zombie_prune``, ``heartbeat_touch``, ``relay_baton``,
 ``budget``, ``hourly_status``, ``phase_timeout``.  Each returns
 ``{"check", "action", "detail"}``; a failing check reports ``action: "error"``
 and never stops the others.  Signals go to ``enterprise_state/EVENTS.jsonl``
-and are echoed as ``[SYSTEM: X]`` lines.  Blackboard updates are merged under
+and are echoed as ``[SYSTEM: <NAME>]`` lines.  Blackboard updates are merged under
 its lock and never replace a higher-priority status (see
 ``taskmanager.STATUS_RANK``).
 """
