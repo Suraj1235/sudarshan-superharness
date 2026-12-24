@@ -21,6 +21,7 @@
     "protocol_runtime.py",
     "quality_gate.py",
     "sudarshan_cli.py",
+    "cli_common.py",
     "platform_harness.py",
     "generic_router_bridge.py",
     "openclaw_adapter.py",

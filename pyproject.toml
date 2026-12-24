@@ -41,6 +41,7 @@ include-package-data = true
 packages = ["sudarshan_assets"]
 py-modules = [
   "autonomous_engine",
+  "cli_common",
   "console_ui",
   "dag_subgraph",
   "dag_validator",
