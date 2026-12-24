@@ -38,6 +38,17 @@
           "full"
         ],
         "default": "none"
+      },
+      "workspace_root": {
+        "type": "string",
+        "description": "Absolute path of the Sudarshan workspace the sub-agent works in"
+      },
+      "read_first": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Absolute paths the sub-agent must read before acting (SUDARSHAN.md and workspace state files)"
       }
     },
     "required": [

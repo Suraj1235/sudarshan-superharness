@@ -1,3 +1,5 @@
+# Settings for the Docker stack (docker-compose.yml mounts this directory
+# read-only at /etc/searxng). For SearXNG without Docker use ../native/settings.yml.
 use_default_settings: true
 
 general:
@@ -6,9 +8,13 @@ general:
 
 server:
   port: 8080
+  # Inside the container. The host publishes the port on 127.0.0.1 only.
   bind_address: "0.0.0.0"
   secret_key: "overridden-by-SEARXNG_SECRET"
   image_proxy: false
+  # The limiter reads limiter.toml from this directory (/etc/searxng/limiter.toml).
+  # That file passes loopback and Docker bridge clients, so local agents are not
+  # held to the default of 4 JSON requests per hour.
   limiter: true
   public_instance: false
 

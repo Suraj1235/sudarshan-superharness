@@ -1,6 +1,6 @@
 {
   "name": "patch_identity",
-  "description": "Patch a target OpenClaw agent with Sudarshan router, soul, user, and heartbeat kernels",
+  "description": "Patch a target OpenClaw agent with Sudarshan router, soul, user, and heartbeat kernels (openclaw_patcher.patch_agent). Re-running replaces the Sudarshan-managed sections.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -8,10 +8,15 @@
         "type": "string",
         "description": "Path to the target OpenClaw agent root"
       },
-      "force": {
-        "type": "boolean",
-        "default": false,
-        "description": "Overwrite existing Sudarshan-managed sections if present"
+      "install_subdir": {
+        "type": "string",
+        "default": "sudarshan",
+        "description": "Overlay directory relative to the agent root"
+      },
+      "workspace_subdir": {
+        "type": "string",
+        "default": "workspace",
+        "description": "Workspace directory relative to the agent root"
       }
     },
     "required": [

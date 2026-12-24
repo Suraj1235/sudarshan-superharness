@@ -1,0 +1,28 @@
+# Limiter rules for the Docker stack. docker-compose.yml mounts this directory
+# read-only at /etc/searxng, where the SearXNG limiter looks for limiter.toml.
+#
+# The port is published on 127.0.0.1 only, so the clients SearXNG sees are the
+# host loopback or the gateway of a private Docker bridge network. Those pass the
+# limiter; any other address keeps the default limits.
+
+[botdetection]
+ipv4_prefix = 32
+ipv6_prefix = 48
+# trusted_proxies keeps the SearXNG default (loopback only), so no other client
+# can claim a different address through X-Forwarded-For or X-Real-IP.
+
+[botdetection.ip_limit]
+filter_link_local = false
+link_token = false
+
+[botdetection.ip_lists]
+block_ip = []
+pass_ip = [
+  '127.0.0.0/8',     # IPv4 loopback
+  '::1',             # IPv6 loopback
+  '10.0.0.0/8',      # private ranges used by Docker bridge networks
+  '172.16.0.0/12',
+  '192.168.0.0/16',
+  'fd00::/8',        # IPv6 unique local addresses (Docker IPv6 bridges)
+]
+pass_searxng_org = false
