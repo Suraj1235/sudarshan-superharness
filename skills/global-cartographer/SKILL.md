@@ -3,7 +3,7 @@ name: global-cartographer
 description: >
   Maintain the global semantic memory map of the system under construction.
   Activate at Phase 1 lock and remain running throughout Phase 2-4.
-  Updates ARCHITECTURE_STATE.md on every Red Team GREEN LIGHT.
+  In the factory runtime the Observer runs at every phase boundary and on HaaS (GC5).
 ---
 
 ## Steps
@@ -56,8 +56,9 @@ description: >
        reconstruct the project's architectural history up to that point.
     3. Replace the oldest 40 raw entries with a single "### Historical Summary (Compacted)" block
        containing the 5 paragraphs. The remaining 10+ recent entries stay untouched.
-    4. Execute this replacement ONLY via `safe_edit.py`. Raw file overwrites are BANNED to
-       ensure atomic writes and prevent corruption if generation crashes mid-stream.
+    4. Execute this replacement ONLY via an atomic write (`safe_edit.py` on legacy hosts, the engine's
+       write_file in the factory). Partial overwrites are BANNED to prevent corruption if generation
+       crashes mid-stream.
 
   PLATFORM OVERRIDE: If the underlying agent framework (e.g., OpenClaw) has native
   auto-compaction or memory summarization features, they MUST be disabled for the Observer
@@ -69,3 +70,16 @@ description: >
   the human (or resolving agent) with: system state, what was in progress, what failed,
   and the most recent architectural context.
   This is the key capability — without it, human-in-the-loop is uninformed.
+
+## Factory runtime (Sudarshan 17)
+
+- Two observers share ARCHITECTURE_STATE.md. `observer.py` (deterministic) appends one bullet per
+  observed state change to the Event Log at every phase boundary; the `observer` role (this skill)
+  rewrites the semantic map at every phase boundary and, for a HaaS block, records the GC5
+  diagnosis under Known Issues before the human is asked. They never run at the same time.
+- The rewritten file must keep the sections `## System Architecture`, `## Component Registry`,
+  `## Contract Surface` and `## Known Issues & Event Log`; once the DAG exists the Component Registry
+  lists every DAG node id; existing Event Log bullets are kept (compact only above 50 entries, under
+  `### Historical Summary (Compacted)`).
+- The finish gate runs `factory_roles.py validate observer`. A failed observer session never blocks
+  the factory; Grunts receive the latest map in their pinned context.
