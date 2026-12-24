@@ -1,3 +1,8 @@
+# Optional local research stack for Sudarshan (skills/os_search/search.js).
+# Start:
+#   export SEARXNG_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+#   docker compose up -d
+# Running without Docker: see README.md (native mode).
 services:
   valkey:
     image: valkey/valkey:8.1.8-alpine3.23
@@ -11,7 +16,7 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - internal
+      - backend
 
   searxng:
     image: ghcr.io/searxng/searxng:2026.5.10-df1f24fb7
@@ -21,6 +26,7 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
+      # settings.yml and limiter.toml, read-only at /etc/searxng.
       - ./searxng:/etc/searxng:ro
       - searxng-cache:/var/cache/searxng
     environment:
@@ -46,10 +52,15 @@ services:
         max-size: "10m"
         max-file: "3"
     networks:
-      - internal
+      - egress
+      - backend
 
 networks:
-  internal:
+  # Normal bridge network: outbound requests to search engines and the published port.
+  egress:
+    driver: bridge
+  # Internal network shared by searxng and valkey; it has no route outside the host.
+  backend:
     internal: true
 
 volumes:

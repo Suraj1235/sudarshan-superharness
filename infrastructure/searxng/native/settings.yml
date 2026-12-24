@@ -1,0 +1,31 @@
+# SearXNG without Docker, for one local user. See ../README.md.
+#   export SEARXNG_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+#   export SEARXNG_SETTINGS_PATH=/path/to/infrastructure/searxng/native/settings.yml
+#   python -m searx.webapp
+use_default_settings: true
+
+general:
+  debug: false
+  instance_name: "Sudarshan Local Research (native)"
+
+server:
+  # Loopback only. Port 8080 is the search.js default; override with
+  # SEARXNG_PORT here and SEARXNG_URL for search.js.
+  bind_address: "127.0.0.1"
+  port: 8080
+  # Placeholder: SearXNG refuses to start until SEARXNG_SECRET replaces it.
+  secret_key: "ultrasecretkey"
+  # Off for local single-user use: the limiter needs Valkey and would cap
+  # JSON searches at 4 per hour.
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+search:
+  safe_search: 1
+  formats:
+    - html
+    - json
+
+outgoing:
+  request_timeout: 6.0

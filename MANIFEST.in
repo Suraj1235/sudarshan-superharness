@@ -15,6 +15,7 @@ recursive-include openclaw_plugins *
 recursive-include sudarshan_assets *
 recursive-include docs/assets *.png *.svg
 recursive-include examples *
+recursive-include tests *.py *.json *.md *.mjs
 prune sudarshan_assets/__pycache__
 global-exclude *.pyc
 global-exclude *.pyo

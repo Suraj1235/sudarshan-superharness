@@ -6,8 +6,6 @@
     "install.py",
     "install.sh",
     "pyproject.toml",
-    "setup.py",
-    "MANIFEST.in",
     "README.md",
     "LICENSE",
     "protocol_assets.py",
@@ -16,12 +14,14 @@
     "heartbeat_daemon.py",
     "estimator.py",
     "providers.py",
+    "engine_plugins.py",
     "engine_tools.py",
     "process_runner.py",
     "autonomous_engine.py",
     "protocol_runtime.py",
     "quality_gate.py",
     "sudarshan_cli.py",
+    "cli_common.py",
     "platform_harness.py",
     "generic_router_bridge.py",
     "openclaw_adapter.py",
@@ -41,7 +41,21 @@
     "SUDARSHAN_HOST_CONTRACT.json",
     "safe_edit.py",
     "dag_validator.py",
-    "dag_subgraph.py"
+    "dag_subgraph.py",
+    "pricing.py",
+    "spend_ledger.py",
+    "run_lease.py",
+    "web_tools.py",
+    "evidence_check.py",
+    "notifier.py",
+    "mcp_server.py",
+    "console_ui.py",
+    "dashboard.py",
+    "factory_controller.py",
+    "factory_host.py",
+    "factory_roles.py",
+    "factory_signals.py",
+    "factory_worker.py"
   ],
   "required_template_files": [
     "templates/enterprise_state/ARCHITECTURE_STATE.md",
@@ -62,7 +76,8 @@
     "templates/workspace/EXECUTION_PLAN_V2.md",
     "templates/workspace/PRE_MORTEM.md",
     "templates/workspace/STRICT_CONSTRAINTS.json",
-    "templates/workspace/openapi.yaml"
+    "templates/workspace/openapi.yaml",
+    "templates/workspace/.spectral.yaml"
   ],
   "required_openclaw_plugin_files": [
     "openclaw_plugins/spawn_subagent.json",
@@ -75,7 +90,9 @@
     "docs/assets",
     "skills",
     "infrastructure",
-    "templates"
+    "templates",
+    "examples",
+    "web"
   ],
   "required_directories": [
     "enterprise_state",

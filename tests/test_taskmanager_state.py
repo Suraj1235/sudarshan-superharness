@@ -17,11 +17,8 @@ class TestStateManagerConcurrency(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         self.path = os.path.join(self.temp_dir, "state.json")
-        self.original_strike_ledger = taskmanager.STRIKE_LEDGER
-        taskmanager.STRIKE_LEDGER = os.path.join(self.temp_dir, "strike-ledger.json")
 
     def tearDown(self):
-        taskmanager.STRIKE_LEDGER = self.original_strike_ledger
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_concurrent_writers_use_distinct_atomic_temp_files(self):
@@ -85,25 +82,26 @@ class TestStateManagerConcurrency(unittest.TestCase):
 
     def test_strike_ledger_preserves_all_concurrent_events(self):
         errors = []
+        workspace = taskmanager.TaskWorkspace(self.temp_dir, echo=None)
 
         def record(index):
             try:
-                taskmanager.StrikeLedger.record_strike(f"worker_{index}", "test failure")
+                workspace.record_strike(f"worker_{index}", "test failure")
             except Exception as error:  # pragma: no cover - asserted below
                 errors.append((error, traceback.format_exc()))
 
-        with mock.patch("builtins.print"):
-            threads = [threading.Thread(target=record, args=(index,)) for index in range(12)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(timeout=5)
+        threads = [threading.Thread(target=record, args=(index,)) for index in range(12)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
 
         self.assertFalse(any(thread.is_alive() for thread in threads))
         self.assertEqual(errors, [])
-        ledger = taskmanager.StateManager.read_json(taskmanager.STRIKE_LEDGER)
+        ledger = taskmanager.StateManager.read_json(workspace.strike_ledger)
         self.assertEqual(ledger["total_strikes"], 12)
         self.assertEqual(len(ledger["strikes"]), 12)
+        self.assertEqual(len(ledger["consecutive_strikes"]), 12)
 
 
 if __name__ == "__main__":

@@ -1,63 +1,58 @@
 #!/usr/bin/env python3
-"""Small router bridge for Sudarshan command hooks inside a patched OpenClaw agent."""
+"""Router bridge for Sudarshan command hooks inside a patched OpenClaw agent.
+
+The installer registers these handlers in ``agent_config.json``. A host calls
+each one as ``handler(agent_root, raw_command)``. Parsing is shared with
+``generic_router_bridge``; see that module for the command syntax.
+"""
 
 from __future__ import annotations
 
-import json
-import os
-import shlex
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
+from generic_router_bridge import (
+    parse_command,
+    parse_input_command,
+    parse_status_command,
+    run_launch_command,
+)
 from openclaw_adapter import OpenClawAdapter
+from platform_harness import TASKMANAGER_TIMEOUT_SECONDS
+
+
+TASKMANAGER_COMMANDS = frozenset({"/taskmanager"})
 
 
 def parse_taskmanager_command(raw_command: str) -> Dict[str, str]:
-    parts = shlex.split(raw_command)
-    if not parts or parts[0] != "/taskmanager":
-        raise ValueError("Command must start with /taskmanager")
-    if len(parts) < 2:
-        raise ValueError("Directive is required")
-    if len(parts) >= 3:
-        return {"model": parts[1], "directive": " ".join(parts[2:])}
-    return {"model": "default", "directive": parts[1]}
+    parsed = parse_command(raw_command, commands=TASKMANAGER_COMMANDS)
+    return {"model": parsed["model"], "directive": parsed["directive"] or "abort"}
 
 
-def handle_taskmanager(agent_root: str, raw_command: str) -> Dict[str, Any]:
-    parsed = parse_taskmanager_command(raw_command)
-    adapter = OpenClawAdapter(agent_root)
-    return {
-        "status": "ok",
-        "command": "/taskmanager",
-        "workspace_root": adapter.workspace_root,
-        "spawn_request": adapter.build_spawn_request(
-            task=parsed["directive"],
-            model=parsed["model"],
-        ),
-    }
+def handle_taskmanager(
+    agent_root: str,
+    raw_command: str,
+    *,
+    taskmanager_path: Optional[str] = None,
+    timeout_seconds: float = TASKMANAGER_TIMEOUT_SECONDS,
+) -> Dict[str, Any]:
+    """Run ``taskmanager.py --init`` (or ``--abort``) and return the OpenClaw spawn request."""
+    parsed = parse_command(raw_command, commands=TASKMANAGER_COMMANDS)
+    adapter = OpenClawAdapter(agent_root, taskmanager_path=taskmanager_path)
+    return run_launch_command(
+        adapter.harness,
+        parsed,
+        platform="openclaw",
+        timeout_seconds=timeout_seconds,
+        convert_spawn_request=adapter.convert_spawn_request,
+    )
 
 
-def handle_status(agent_root: str) -> Dict[str, Any]:
-    adapter = OpenClawAdapter(agent_root)
-    if not os.path.exists(adapter.live_status_path):
-        return {
-            "status": "idle",
-            "message": "No live status available yet",
-            "path": adapter.live_status_path,
-        }
-    with open(adapter.live_status_path, "r", encoding="utf-8") as handle:
-        data = json.load(handle)
-    if not isinstance(data, dict):
-        raise ValueError("live_status.json must contain a JSON object")
-    return data
+def handle_status(agent_root: str, raw_command: Optional[str] = None) -> Dict[str, Any]:
+    if raw_command is not None:
+        parse_status_command(raw_command)
+    return OpenClawAdapter(agent_root).read_live_status()
 
 
 def handle_input(agent_root: str, raw_command: str) -> Dict[str, Any]:
-    parts = shlex.split(raw_command)
-    if not parts or parts[0] != "!input":
-        raise ValueError("Command must start with !input")
-    payload = " ".join(parts[1:]).strip()
-    if not payload:
-        raise ValueError("!input requires data")
-    adapter = OpenClawAdapter(agent_root)
-    adapter.write_human_input(payload)
-    return {"status": "ok", "path": adapter.human_input_path, "bytes": len(payload.encode("utf-8"))}
+    text = parse_input_command(raw_command)
+    return OpenClawAdapter(agent_root).append_human_input(text)

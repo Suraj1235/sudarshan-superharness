@@ -186,17 +186,28 @@ class TestStandaloneEndToEnd(unittest.TestCase):
             self.assertEqual(_BuildHandler.request_count, 8)
             self.assertTrue(os.path.isfile(os.path.join(workspace, "test_app.py")))
             self.assertTrue(os.path.isfile(os.path.join(workspace, "COMPLETION_REPORT.md")))
-            self.assertTrue(os.path.isdir(os.path.join(workspace, "enterprise_state")))
             self.assertFalse(os.path.exists(os.path.join(workspace, "agent_config.json")))
             self.assertFalse(os.path.exists(os.path.join(workspace, ".swarm_lock")))
-            blackboard = json.load(
-                open(
-                    os.path.join(workspace, "enterprise_state", "BLACKBOARD_STATUS.json"),
-                    "r",
-                    encoding="utf-8",
+            self.assertEqual(state["schema_version"], 2)
+            kinds = [
+                json.loads(line)["kind"]
+                for line in open(
+                    os.path.join(workspace, ".sudarshan", "events.jsonl"), "r", encoding="utf-8"
                 )
-            )
-            self.assertEqual(blackboard["status"], "COMPLETED")
+            ]
+            self.assertEqual(kinds.count("provider_retry"), 1)
+            self.assertEqual(kinds.count("model_action"), 7)
+            # The legacy projection is optional in 17.0 (the CLI may turn it off);
+            # when it runs it must agree with the engine.
+            if os.path.isdir(os.path.join(workspace, "enterprise_state")):
+                blackboard = json.load(
+                    open(
+                        os.path.join(workspace, "enterprise_state", "BLACKBOARD_STATUS.json"),
+                        "r",
+                        encoding="utf-8",
+                    )
+                )
+                self.assertEqual(blackboard["status"], "COMPLETED")
 
             state_text = open(
                 os.path.join(workspace, ".sudarshan", "engine_state.json"),

@@ -150,18 +150,59 @@ class TestReleaseHygiene(unittest.TestCase):
         self.assertEqual(violations, [])
 
     def test_optional_searxng_stack_is_local_pinned_and_secret_backed(self):
-        compose = (ROOT / "infrastructure" / "searxng" / "docker-compose.yml").read_text(
-            encoding="utf-8"
-        )
-        settings = (
-            ROOT / "infrastructure" / "searxng" / "searxng" / "settings.yml"
-        ).read_text(encoding="utf-8")
+        base = ROOT / "infrastructure" / "searxng"
+        compose = (base / "docker-compose.yml").read_text(encoding="utf-8")
+        settings = (base / "searxng" / "settings.yml").read_text(encoding="utf-8")
+        limiter = tomllib.loads((base / "searxng" / "limiter.toml").read_text(encoding="utf-8"))
+        native = (base / "native" / "settings.yml").read_text(encoding="utf-8")
+        readme = (base / "README.md").read_text(encoding="utf-8")
 
         self.assertNotIn(":latest", compose)
         self.assertIn("127.0.0.1:8080:8080", compose)
         self.assertIn("SEARXNG_SECRET: ${SEARXNG_SECRET:?", compose)
         self.assertIn("limiter: true", settings)
         self.assertIn("valkey://valkey:6379/0", settings)
+
+        # searxng reaches the internet through a normal bridge network; valkey stays internal.
+        service_networks, networks, section, service, in_networks = {}, {}, None, None, False
+        for line in compose.splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            indent = len(line) - len(line.lstrip())
+            text = line.strip()
+            if indent == 0:
+                section, service, in_networks = text.rstrip(":"), None, False
+            elif section == "services" and indent == 2:
+                service, in_networks = text.rstrip(":"), False
+                service_networks[service] = []
+            elif section == "services" and indent == 4:
+                in_networks = text == "networks:"
+            elif section == "services" and indent == 6 and in_networks and text.startswith("- "):
+                service_networks[service].append(text[2:])
+            elif section == "networks" and indent == 2:
+                service = text.rstrip(":")
+                networks[service] = {}
+            elif section == "networks" and indent == 4:
+                key, _, value = text.partition(":")
+                networks[service][key] = value.strip()
+        self.assertEqual(sorted(service_networks["searxng"]), ["backend", "egress"])
+        self.assertEqual(service_networks["valkey"], ["backend"])
+        self.assertEqual(networks["backend"].get("internal"), "true")
+        self.assertNotEqual(networks["egress"].get("internal"), "true")
+
+        # limiter.toml lives in the read-only config mount and passes loopback and bridge clients.
+        self.assertIn("./searxng:/etc/searxng:ro", compose)
+        pass_ip = limiter["botdetection"]["ip_lists"]["pass_ip"]
+        for network in ("127.0.0.0/8", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
+            self.assertIn(network, pass_ip)
+
+        # Native mode: loopback bind, no limiter, json output, secret from the environment.
+        self.assertIn('bind_address: "127.0.0.1"', native)
+        self.assertIn("limiter: false", native)
+        self.assertRegex(native, r"(?m)^\s*-\s*json\s*$")
+        self.assertIn('secret_key: "ultrasecretkey"', native)
+        for step in ("git clone", "requirements.txt", "SEARXNG_SETTINGS_PATH", "SEARXNG_SECRET", "native/settings.yml"):
+            self.assertIn(step, readme)
 
     def test_public_docs_do_not_present_historical_hype_as_proven(self):
         forbidden = (
