@@ -15,7 +15,7 @@ from autonomous_engine import (
     parse_action,
 )
 from providers import ModelResponse, ProviderError
-from safe_edit import acquire_lock, release_lock
+from run_lease import RunLease
 
 
 class ScriptedProvider:
@@ -102,6 +102,10 @@ class TestAutonomousEngine(unittest.TestCase):
             self.config(command_timeout_seconds=0)
 
     def test_model_snapshot_exposes_operator_completion_policy(self):
+        # Changed in 17.0: "completion_policy" became "verification_policy", which
+        # lists required, automatic and model commands separately.
+        with open(os.path.join(self.workspace, "app.py"), "w", encoding="utf-8") as handle:
+            handle.write("VALUE = 1\n")
         engine = AutonomousEngine(
             self.config(required_verification_commands=(("node", "--test"),)),
             ScriptedProvider([]),
@@ -109,13 +113,15 @@ class TestAutonomousEngine(unittest.TestCase):
 
         snapshot = json.loads(engine._messages()[1]["content"].split("\n", 1)[1])
 
+        policy = snapshot["verification_policy"]
+        self.assertEqual(policy["required"], [["node", "--test"]])
+        self.assertEqual(policy["automatic"][0][1:3], ["-m", "compileall"])
+        self.assertEqual(policy["model"], [])
+        self.assertTrue(policy["fail_on_zero_tests"])
+        self.assertTrue(policy["do_not_repeat_unchanged_successful_verification"])
         self.assertEqual(
-            snapshot["completion_policy"]["required_verification_commands"],
-            [["node", "--test"]],
-        )
-        self.assertTrue(snapshot["completion_policy"]["finish_reverifies_commands"])
-        self.assertTrue(
-            snapshot["completion_policy"]["do_not_repeat_unchanged_successful_verification"]
+            list(snapshot)[:5],
+            ["directive", "notes", "human_answers", "plan", "verification_policy"],
         )
 
     def test_state_store_retries_a_transient_permission_error(self):
@@ -529,14 +535,15 @@ class TestAutonomousEngine(unittest.TestCase):
             ),
         )
         engine.run(max_new_steps=1)
-        lock_target = os.path.join(self.workspace, ".sudarshan", "engine_run")
-        lock_id = acquire_lock(lock_target, "other-process", timeout_sec=60)
+        other = RunLease(
+            os.path.join(self.workspace, ".sudarshan", "engine_run.lock"), ttl_seconds=60
+        ).acquire()
 
         try:
             with self.assertRaises(EngineBusyError):
                 engine.provide_human_input("Use eu-west-1")
         finally:
-            release_lock(lock_target, "other-process", lock_id)
+            other.release()
 
     def test_host_commands_require_explicit_authorization(self):
         provider = ScriptedProvider(
