@@ -411,6 +411,38 @@ Existing commands keep working. New and changed:
 - `build` refuses `--max-cost` with zero prices unless a preset price exists.
 - A non-TTY stdin never crashes the confirmation prompt (requires `--yes`).
 
+### 7.1a Shared CLI helpers (`cli_common.py`, CLI stream)
+
+The factory CLI reuses these so every command takes the same flags:
+
+```python
+def add_provider_arguments(parser, *, resume: bool = False) -> None
+def add_budget_arguments(parser, *, resume: bool = False) -> None
+def add_runtime_arguments(parser, *, resume: bool = False) -> None
+def add_connector_arguments(parser, *, resume: bool = False) -> None
+def add_output_arguments(parser) -> None
+def load_profile(name: Optional[str]) -> Dict[str, object]          # {} when none
+def apply_profile(args, profile: Dict[str, object]) -> None         # fills unset args only
+def provider_spec_from_args(args, model: str) -> Dict[str, object]  # secret-free, JSON-serializable
+def provider_from_spec(spec: Dict[str, object], *, api_key: Optional[str] = None) -> Provider
+def resolve_api_key(args, spec: Dict[str, object]) -> Optional[str]  # env var or --api-key-file
+def pricing_from_args(args, spec: Dict[str, object]) -> Optional[Pricing]
+def ledger_from_args(args) -> Optional[SpendLedger]
+def notifier_from_args(args, workspace: str) -> Optional[Notifier]
+def tools_from_args(args) -> Dict[str, EngineTool]
+def secret_env_names(spec: Dict[str, object]) -> Tuple[str, ...]
+```
+
+`provider_spec` keys: `kind` (preset or kind), `model`, `api_key_env`,
+`base_url`, `region`, `options` (`reasoning_effort`, `service_tier`,
+`transport`, `timeout_seconds`, `api_version`, `json_response`,
+`extra_header_envs`, `command`, `cwd`, ...). It never contains a secret.
+
+Profiles live in `$SUDARSHAN_CONFIG_DIR/profiles.json`, else
+`$XDG_CONFIG_HOME/sudarshan/profiles.json`, else `~/.config/sudarshan/`
+(`%APPDATA%\\sudarshan\\` on Windows). `sudarshan init` writes one
+interactively or from flags. Profiles hold the same secret-free keys.
+
 ### 7.2 Dashboard
 
 `dashboard.serve(workspace, *, host="127.0.0.1", port=0, token=None,
@@ -543,6 +575,50 @@ HeartbeatDaemon(workspace, host: Optional[HostHooks] = None).run_once() -> List[
 - A scripted-provider end-to-end test drives every phase, including a PM
   rejection, a Red Team rejection, a staff escalation, a human question, a
   relay baton, and completion.
+
+### 9.0 Factory Python API (wave C wires it into `sudarshan factory`)
+
+```python
+@dataclass(frozen=True)
+class FactoryConfig:
+    workspace: str
+    directive: str
+    provider_spec: Dict[str, object]          # same shape as cli_common provider_spec
+    pricing: Optional[Pricing] = None         # required when budget_cap_usd is set
+    ledger_path: Optional[str] = None
+    budget_cap_usd: Optional[float] = None    # cap for this factory run
+    phase_budget_shares: Dict[str, float] = ...   # fractions of the cap per phase, sum <= 1
+    role_reasoning_effort: Dict[str, str] = ...   # per role, e.g. {"judge": "low"}
+    max_parallel_workers: int = 2
+    allow_host_commands: bool = False         # must be True to run
+    command_user: Optional[str] = None
+    pass_env: Tuple[str, ...] = ()
+    searxng_url: Optional[str] = None
+    enable_fetch: bool = True
+    frontend_only: Optional[bool] = None
+    required_verification_commands: Tuple[Tuple[str, ...], ...] = ()
+    e2e_commands: Tuple[Tuple[str, ...], ...] = ()
+    max_role_steps: Dict[str, int] = ...
+    max_relays_per_task: int = 2
+    observer_llm: bool = True
+    notify: Optional[Dict[str, object]] = None
+    worker_mode: str = "subprocess"           # or "thread" for tests
+
+class FactoryController:
+    def __init__(self, config: FactoryConfig, *, api_key: Optional[str] = None,
+                 clock=time.time, sleep=time.sleep, on_event=None,
+                 provider_factory: Optional[Callable[[Dict[str, object]], Provider]] = None) -> None
+    @classmethod
+    def load(cls, workspace: str, *, api_key: Optional[str] = None, **overrides) -> "FactoryController"
+    def run(self, *, max_runtime_seconds: Optional[float] = None) -> Dict[str, object]   # controller_state
+    def answer(self, text: str) -> None
+    def request_stop(self) -> None
+    def status(self) -> Dict[str, object]
+```
+
+The saved, secret-free config lives at `.sudarshan/factory/config.json`.
+Workers receive the API key through an inherited pipe or environment
+variable that is never written to disk; model commands never see it.
 
 ### 9.1 Factory files (read by the dashboard, MCP server, and CLI)
 
