@@ -50,7 +50,12 @@
     "notifier.py",
     "mcp_server.py",
     "console_ui.py",
-    "dashboard.py"
+    "dashboard.py",
+    "factory_controller.py",
+    "factory_host.py",
+    "factory_roles.py",
+    "factory_signals.py",
+    "factory_worker.py"
   ],
   "required_template_files": [
     "templates/enterprise_state/ARCHITECTURE_STATE.md",
