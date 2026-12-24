@@ -88,6 +88,52 @@ class TestFreshAgentCertification(unittest.TestCase):
             live_status = json.load(handle)
         self.assertEqual(live_status["status"], "BOOTSTRAPPED")
 
+    def test_installed_handlers_work_when_imported_from_the_overlay(self):
+        install_result = subprocess.run(
+            [sys.executable, "install.py", "--agent-root", self.agent_root, "--noninteractive", "--skip-searxng"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(install_result.returncode, 0, msg=install_result.stderr or install_result.stdout)
+
+        install_root = os.path.join(self.agent_root, "sudarshan")
+        script = (
+            "import importlib, json, sys\n"
+            "agent_root = sys.argv[1]\n"
+            "config = json.load(open(agent_root + '/agent_config.json', encoding='utf-8'))\n"
+            "def call(command, raw):\n"
+            "    module_name, _, name = config['commands'][command]['handler'].rpartition('.')\n"
+            "    module = importlib.import_module(module_name)\n"
+            "    return getattr(module, name)(agent_root, raw), module.__file__\n"
+            "launch, origin = call('/taskmanager', \"/taskmanager Build Bob's demo app\")\n"
+            "status, _ = call('!status', '!status')\n"
+            "answer, _ = call('!input', '!input use SQLite for now')\n"
+            "print(json.dumps({'launch': launch, 'status': status, 'answer': answer, 'origin': origin}))\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script, self.agent_root],
+            cwd=install_root,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env={key: value for key, value in os.environ.items() if key != "PYTHONPATH"},
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr or result.stdout)
+        payload = json.loads(result.stdout.strip().splitlines()[-1])
+
+        self.assertEqual(os.path.dirname(os.path.realpath(payload["origin"])), os.path.realpath(install_root))
+        launch = payload["launch"]
+        self.assertEqual(launch["status"], "ok", msg=launch)
+        self.assertEqual(launch["spawn_request"]["model"], "default")
+        self.assertIn("Build Bob's demo app", launch["spawn_request"]["task"])
+        self.assertEqual(launch["spawn_request"]["read_first"][0], os.path.join(install_root, "SUDARSHAN.md"))
+        self.assertEqual(payload["status"]["status"], "BOOTSTRAPPED")
+        self.assertEqual(payload["answer"]["status"], "ok")
+        self.assertTrue(os.path.exists(os.path.join(self.agent_root, "workspace", ".swarm_lock")))
+        self.assertFalse(os.path.exists(os.path.join(install_root, ".swarm_lock")))
+
 
 if __name__ == "__main__":
     unittest.main()

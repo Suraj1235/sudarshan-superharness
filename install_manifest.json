@@ -6,8 +6,6 @@
     "install.py",
     "install.sh",
     "pyproject.toml",
-    "setup.py",
-    "MANIFEST.in",
     "README.md",
     "LICENSE",
     "protocol_assets.py",
@@ -76,7 +74,8 @@
     "docs/assets",
     "skills",
     "infrastructure",
-    "templates"
+    "templates",
+    "examples"
   ],
   "required_directories": [
     "enterprise_state",

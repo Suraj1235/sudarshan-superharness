@@ -25,12 +25,99 @@
       ]
     }
   },
+  "signal_pattern": "\\[SYSTEM: ([A-Z0-9_]+)\\]",
+  "signals": {
+    "HAAS_REQUEST": {
+      "handler": "spawn_observer",
+      "emitted_by": ["taskmanager.py", "swarm"],
+      "description": "The swarm is blocked (12-strike ceiling or repeated PM rejections). Run the Observer; escalate to a human only if it cannot clear the blocker."
+    },
+    "RELAY_BATON": {
+      "handler": "resume_orchestrator",
+      "emitted_by": ["observer.py", "swarm"],
+      "description": "The Orchestrator ran out of context or time, or the Observer cleared a blocker. Run taskmanager.py --resume and spawn a fresh Orchestrator from BATON_STATE.json."
+    },
+    "JUDGE_PROBE_READY": {
+      "handler": "spawn_judge_probe",
+      "emitted_by": ["orchestrator"],
+      "description": "Phase 0 research is complete. Spawn a single-turn Judge Probe that writes RESEARCH_VERDICT.json."
+    },
+    "BUDGET_WARNING": {
+      "handler": "notify_l1",
+      "emitted_by": ["taskmanager.py", "heartbeat_daemon.py"],
+      "description": "Session spend reached the alert threshold. Notify the L1 operator."
+    },
+    "BUDGET_EXCEEDED": {
+      "handler": "halt_swarm",
+      "emitted_by": ["taskmanager.py", "heartbeat_daemon.py"],
+      "description": "Session spend reached the budget cap. Halt every worker, serialize BATON_STATE.json, and require operator approval before continuing."
+    },
+    "TASK_COMPLETE": {
+      "handler": "deliver_completion_report",
+      "emitted_by": ["orchestrator"],
+      "description": "Phase 5 delivery is done. Stop the workers, delete .swarm_lock, and deliver COMPLETION_REPORT.md."
+    },
+    "ESCALATE_TO_STAFF_ENGINEER": {
+      "handler": "spawn_staff_engineer",
+      "emitted_by": ["taskmanager.py"],
+      "description": "A worker reached its third strike on one node. Spawn a Staff Engineer that writes AUTOPSY.md and repairs the node."
+    },
+    "12_STRIKE_CEILING_HIT": {
+      "handler": "halt_and_escalate",
+      "emitted_by": ["taskmanager.py"],
+      "description": "The fourth Staff Engineer intervention hit the 12-strike ceiling. Halt the swarm, write RECOVERY_MANIFEST.json, keep the workspace, and escalate through HAAS_REQUEST."
+    },
+    "L1_ESCALATION": {
+      "handler": "notify_l1",
+      "emitted_by": ["observer.py"],
+      "description": "The Observer could not clear a blocker after repeated attempts. Ask the L1 operator for input."
+    },
+    "HOURLY_UPDATE": {
+      "handler": "notify_l1",
+      "emitted_by": ["swarm"],
+      "description": "Periodic progress summary. Forward it to the L1 operator."
+    },
+    "PHASE_0_SEARCH_LIMIT_HIT": {
+      "handler": "force_gate_0",
+      "emitted_by": ["taskmanager.py"],
+      "description": "Phase 0 used its search budget (taskmanager.py --record-search). Run taskmanager.py --check-gate 0 immediately."
+    },
+    "PHASE_TIMEOUT": {
+      "handler": "force_gate_check",
+      "emitted_by": ["heartbeat_daemon.py"],
+      "description": "The current phase exceeded its time limit. Record the timeout on the blackboard and force a gate check."
+    },
+    "SEARXNG_OFFLINE": {
+      "handler": "notify_l1",
+      "emitted_by": ["skills/os_search/search.js"],
+      "description": "The local SearXNG instance is unreachable. Ask the operator to start it (infrastructure/searxng/README.md)."
+    },
+    "SEARXNG_TIMEOUT": {
+      "handler": "notify_l1",
+      "emitted_by": ["skills/os_search/search.js"],
+      "description": "SearXNG did not answer in time. Retry later or ask the operator to check the instance."
+    },
+    "CONTRACT_MUTATION_EVENT": {
+      "handler": "halt_downstream_squads",
+      "emitted_by": ["global-cartographer skill", "adversarial-auditor skill"],
+      "description": "A worker changed a shared contract (API signature or schema). Halt only the squads that consume that contract until they are re-planned."
+    }
+  },
   "system_intercepts": {
     "[SYSTEM: HAAS_REQUEST]": "spawn_observer",
     "[SYSTEM: RELAY_BATON]": "resume_orchestrator",
     "[SYSTEM: JUDGE_PROBE_READY]": "spawn_judge_probe",
     "[SYSTEM: BUDGET_WARNING]": "notify_l1",
     "[SYSTEM: BUDGET_EXCEEDED]": "halt_swarm",
-    "[SYSTEM: TASK_COMPLETE]": "deliver_completion_report"
+    "[SYSTEM: TASK_COMPLETE]": "deliver_completion_report",
+    "[SYSTEM: ESCALATE_TO_STAFF_ENGINEER]": "spawn_staff_engineer",
+    "[SYSTEM: 12_STRIKE_CEILING_HIT]": "halt_and_escalate",
+    "[SYSTEM: L1_ESCALATION]": "notify_l1",
+    "[SYSTEM: HOURLY_UPDATE]": "notify_l1",
+    "[SYSTEM: PHASE_0_SEARCH_LIMIT_HIT]": "force_gate_0",
+    "[SYSTEM: PHASE_TIMEOUT]": "force_gate_check",
+    "[SYSTEM: SEARXNG_OFFLINE]": "notify_l1",
+    "[SYSTEM: SEARXNG_TIMEOUT]": "notify_l1",
+    "[SYSTEM: CONTRACT_MUTATION_EVENT]": "halt_downstream_squads"
   }
 }
