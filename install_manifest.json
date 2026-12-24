@@ -16,6 +16,7 @@
     "heartbeat_daemon.py",
     "estimator.py",
     "providers.py",
+    "engine_plugins.py",
     "engine_tools.py",
     "process_runner.py",
     "autonomous_engine.py",

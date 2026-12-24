@@ -43,6 +43,7 @@ py-modules = [
   "autonomous_engine",
   "dag_subgraph",
   "dag_validator",
+  "engine_plugins",
   "engine_tools",
   "estimator",
   "generic_router_bridge",
