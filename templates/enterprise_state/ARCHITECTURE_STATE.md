@@ -42,6 +42,9 @@ This file gives the Swarm a global view without blowing the context window.
 |---|---|---|---|
 | *(empty - populated during execution)* | | | |
 
+### Event Log
+> **observer.py** appends one bullet per observed state change at the end of this section.
+
 ---
 
-*This file is auto-maintained by the Observer Node. Manual edits will be overwritten.*
+*The Observer Node (observer.py) appends change entries to the Event Log above. The global-cartographer skill maintains the other sections through safe_edit.py.*

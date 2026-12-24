@@ -19,6 +19,15 @@
       "alert_threshold_percent": 80,
       "hard_kill_on_exceed": true
     },
+    "research": {
+      "min_sources": 10
+    },
+    "scope": {
+      "max_nodes": 15
+    },
+    "contracts": {
+      "data_contract": null
+    },
     "performance": {
       "parallel_batches": 0,
       "max_parallelism": 0,

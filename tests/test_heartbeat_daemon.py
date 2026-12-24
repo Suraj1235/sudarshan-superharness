@@ -35,17 +35,18 @@ class TestHeartbeatDaemon(unittest.TestCase):
             return json.load(handle)
 
     def test_phase_zero_timeout_marks_blackboard(self):
+        # A fresh last_active_timestamp keeps Check 1 (zombie prune) from removing the lock.
         self._write_json(
             ".swarm_lock",
             {
-                "last_active_timestamp": 1000,
+                "last_active_timestamp": 4990,
                 "created_at": 1000,
                 "session_id": "session_1",
                 "phase": "phase_0_research",
             },
         )
 
-        daemon = HeartbeatDaemon(self.temp_dir)
+        daemon = HeartbeatDaemon(self.temp_dir, echo=None)
         daemon.run_once(current_epoch=5000)
 
         blackboard = self._read_json("enterprise_state/BLACKBOARD_STATUS.json")
@@ -91,67 +92,50 @@ class TestHeartbeatDaemon(unittest.TestCase):
             }
         )
 
-        daemon = HeartbeatDaemon(self.temp_dir)
+        daemon = HeartbeatDaemon(self.temp_dir, echo=None)
         daemon.run_once(current_epoch=5000)
 
         blackboard = self._read_json("enterprise_state/BLACKBOARD_STATUS.json")
         self.assertEqual(blackboard["status"], "BUDGET_EXCEEDED")
         self.assertEqual(blackboard["event"], "[SYSTEM: BUDGET_EXCEEDED]")
 
-    def test_phase_timeout_is_not_overwritten_by_budget_check(self):
+    def test_phase_timeout_is_not_overwritten_by_budget_warning(self):
         self._write_json(
             ".swarm_lock",
             {
-                "last_active_timestamp": 1000,
+                "last_active_timestamp": 4990,
                 "created_at": 1000,
                 "session_id": "session_1",
                 "phase": "phase_0_research",
             },
         )
-        self._write_json(
-            "enterprise_state/BLACKBOARD_STATUS.json",
-            {
-                "blackboard_version": "16.9.1",
-                "status": "IDLE",
-                "blocker_type": None,
-                "blocker_description": None,
-                "observer_attempts": 0,
-                "escalated_to_l1": False,
-                "resolution": None,
-                "event": None,
-                "affected": [],
-                "metadata": {
-                    "last_updated_at": None,
-                    "model": "default",
-                    "budget": {
-                        "max_session_token_burn_usd": 10.0,
-                        "alert_threshold_percent": 80,
-                        "hard_kill_on_exceed": True
-                    }
-                }
-            }
-        )
-        self._write_json(
-            "enterprise_state/STRIKE_LEDGER.json",
-            {
-                "ledger_version": "16.9.1",
-                "total_strikes": 0,
-                "total_staff_engineer_interventions": 0,
-                "total_session_cost_usd": 12.5,
-                "strikes": [],
-                "staff_interventions": [],
-                "pm_audit_rejections": [],
-                "token_usage": [],
-                "metadata": {}
-            }
-        )
+        ledger = self._read_json("enterprise_state/STRIKE_LEDGER.json")
+        ledger["total_session_cost_usd"] = 8.5
+        self._write_json("enterprise_state/STRIKE_LEDGER.json", ledger)
 
-        daemon = HeartbeatDaemon(self.temp_dir)
+        daemon = HeartbeatDaemon(self.temp_dir, echo=None)
         daemon.run_once(current_epoch=5000)
+        daemon.run_once(current_epoch=5030)
 
         blackboard = self._read_json("enterprise_state/BLACKBOARD_STATUS.json")
         self.assertEqual(blackboard["status"], "PHASE_TIMEOUT")
         self.assertEqual(blackboard["event"], "[SYSTEM: PHASE_TIMEOUT]")
+        self.assertEqual(blackboard["metadata"]["budget"]["max_session_token_burn_usd"], 10.0)
+
+    def test_blocked_swarm_is_never_overwritten(self):
+        self._write_json(
+            ".swarm_lock",
+            {"last_active_timestamp": 4990, "created_at": 1000, "session_id": "s", "phase": "phase_0_research"},
+        )
+        blackboard = self._read_json("enterprise_state/BLACKBOARD_STATUS.json")
+        blackboard.update({"status": "BLOCKED_AWAITING_HUMAN", "blocker_type": "12_strike"})
+        self._write_json("enterprise_state/BLACKBOARD_STATUS.json", blackboard)
+
+        HeartbeatDaemon(self.temp_dir, echo=None).run_once(current_epoch=5000)
+
+        blackboard = self._read_json("enterprise_state/BLACKBOARD_STATUS.json")
+        self.assertEqual(blackboard["status"], "BLOCKED_AWAITING_HUMAN")
+        self.assertEqual(blackboard["blocker_type"], "12_strike")
 
 
 if __name__ == "__main__":
